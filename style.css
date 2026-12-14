@@ -94,3 +94,22 @@ button:active{transform:scale(.97)}
   #hpWrap{min-width:140px}#scoreBox{font-size:14px}#scoreBox b{font-size:16px}
   .panel{padding:20px 18px}
 }
+
+/* 冒險模式 HUD */
+#questBox{background:rgba(20,35,50,.78);border:2px solid #ffc845;border-radius:12px;padding:8px 14px;color:#fff;max-width:340px;pointer-events:none}
+#questTitle{font-size:13px;color:#ffc845;font-weight:900;letter-spacing:.1em}
+#questText{font-size:17px;font-weight:700;line-height:1.35}
+#questProg{font-size:14px;opacity:.92}
+#xpWrap{display:inline-block;width:74px;height:10px;background:rgba(255,255,255,.25);border-radius:5px;vertical-align:middle;overflow:hidden}
+#xpBar{display:block;height:100%;width:0;background:#38bdf8;border-radius:5px;transition:width .2s}
+#buffs{color:#7dd3fc;font-size:13px}
+#btnInteract{position:absolute;left:50%;bottom:calc(120px + env(safe-area-inset-bottom));transform:translateX(-50%);
+  z-index:19;font-size:20px;font-weight:900;color:#422006;background:linear-gradient(180deg,#fde68a,#f59e0b);
+  border:3px solid #fff;border-radius:16px;padding:14px 26px;min-height:60px;box-shadow:0 6px 20px rgba(0,0,0,.45);touch-action:manipulation}
+#toast{position:absolute;left:50%;top:24%;transform:translate(-50%,-50%);z-index:21;pointer-events:none;
+  background:rgba(20,35,50,.88);color:#fff;border:2px solid #ffc845;border-radius:14px;padding:14px 22px;
+  font-size:clamp(17px,3.4vw,24px);font-weight:800;text-align:center;white-space:pre-line;max-width:92vw}
+#upgradeBtns{display:flex;flex-direction:column;gap:10px}
+#upgradeBtns button{font-size:18px;font-weight:800;padding:16px;background:#ecfdf5;border:2px solid #22c55e;border-radius:14px;color:#14532d;text-align:left;min-height:60px}
+#upgradeBtns button small{display:block;font-size:14px;font-weight:600;color:#475569;margin-top:3px}
+@media(max-width:700px){#questBox{max-width:46vw;padding:6px 9px}#questText{font-size:14px}#questProg{font-size:12px}}

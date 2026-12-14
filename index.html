@@ -18,7 +18,7 @@
   <button id="mOrbit">環視模式</button>
   <button id="mWalk">走入校園</button>
   <button id="btnLabel" class="on">建築標籤</button>
-  <button id="btnMute">音效：開</button>
+  <button id="btnMute">音樂/音效：開</button>
   <button id="btnPause" style="display:none">暫停</button>
   <span id="barHint">環視：拖曳旋轉、雙指/滾輪縮放｜走入：拖曳看方向、WASD/搖桿移動、Q/E升降</span>
 </div>
@@ -34,7 +34,8 @@
 <div id="gameHud" style="display:none">
   <div id="hpWrap"><div id="hpLabel">體力 <span id="hpNum">100</span></div>
     <div id="hpBarBg"><div id="hpBar"></div></div></div>
-  <div id="scoreBox">分數 <b id="score">0</b><br>第 <b id="wave">1</b> 波｜剩餘 <b id="remain">0</b>｜擊破 <b id="kills">0</b></div>
+  <div id="questBox"><div id="questTitle">任務</div><div id="questText">—</div><div id="questProg"></div></div>
+  <div id="scoreBox">分數 <b id="score">0</b>｜金幣 <b id="coins">0</b><br>第 <b id="chapter">1</b> 章｜敵人 <b id="remain">0</b>｜擊破 <b id="kills">0</b><br>等級 <b id="plevel">1</b> <span id="xpWrap"><span id="xpBar"></span></span> <span id="buffs"></span></div>
 </div>
 <div id="crosshair" style="display:none"><span></span></div>
 <div id="hitmark" style="display:none">✕</div>
@@ -45,20 +46,24 @@
 <!-- 觸控控制 -->
 <div id="joy" style="display:none"><div id="knob"></div></div>
 <button id="btnFire" style="display:none" aria-label="射擊">射擊</button>
+<button id="btnInteract" style="display:none">開啟寶箱</button>
+<div id="toast" style="display:none"></div>
 
 <!-- 開始畫面 -->
 <div id="startScreen" class="overlay">
   <div class="panel">
     <h1>光華國中<br>史萊姆大作戰</h1>
-    <p class="sub">史萊姆大軍入侵校園！拿起水槍，守住光華國中。</p>
+    <p class="sub">冒險模式：接任務、開寶箱、闖三關，擊敗操場上的史萊姆王！</p>
     <div class="howto">
-      <p><b>桌面：</b>滑鼠看方向（點擊鎖定）、WASD 移動、Shift 奔跑、按住滑鼠左鍵射擊、Esc 暫停</p>
-      <p><b>手機 / iPad：</b>左搖桿移動、右半屏拖曳看方向、長按右下「射擊」鈕連射</p>
+      <p><b>桌面：</b>滑鼠看方向（點擊鎖定）、WASD 移動、Shift 奔跑、按住左鍵射擊、<b>E 開寶箱</b>、Esc 暫停</p>
+      <p><b>手機 / iPad：</b>左搖桿移動、右半屏拖曳看方向、長按「射擊」連射、靠近寶箱點「開啟寶箱」</p>
+      <p><b>冒險：</b>跟著任務光柱走，完成三章任務；開寶箱得補血/加速/連射/護盾/金幣，收集金色校園徽章，升級三選一強化。</p>
       <p><b>史萊姆：</b><span class="dot" style="background:#4ade80"></span>綠小快但脆弱
         <span class="dot" style="background:#60a5fa"></span>藍中均衡
         <span class="dot" style="background:#f87171"></span>紅大血厚分高
         <span class="dot" style="background:#facc15"></span>金色稀有高分</p>
-      <p>一波比一波強，撐得越久分數越高。每波結束回復一點體力。別讓史萊姆撞到你！</p>
+      <p>敵人除了四色史萊姆，還有飛行、爆炸、分裂、吐酸與精英史萊姆；最後在操場迎戰會衝擊波與分裂的史萊姆王。</p>
+      <p id="saveInfo"></p>
     </div>
     <button id="btnStart" class="bigBtn">開始遊戲</button>
     <div class="rowBtns">
@@ -90,6 +95,25 @@
     <div class="rowBtns">
       <button id="btnOverToViewer">回檢視模式</button>
     </div>
+  </div>
+</div>
+
+<!-- 升級三選一 -->
+<div id="upgradeScreen" class="overlay" style="display:none">
+  <div class="panel">
+    <h1>升級！</h1>
+    <p class="sub">選一項強化（點選或按 1 / 2 / 3）</p>
+    <div id="upgradeBtns"></div>
+  </div>
+</div>
+
+<!-- 勝利畫面 -->
+<div id="winScreen" class="overlay" style="display:none">
+  <div class="panel">
+    <h1>校園守護成功！</h1>
+    <p class="sub" id="winInfo"></p>
+    <button id="btnWinRestart" class="bigBtn">再玩一次</button>
+    <div class="rowBtns"><button id="btnWinToViewer">回檢視模式</button></div>
   </div>
 </div>
 

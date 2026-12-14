@@ -101,6 +101,7 @@ function unlockAudio(){
     audioCtx=new (window.AudioContext||window.webkitAudioContext)();
     masterGain=audioCtx.createGain();masterGain.gain.value=muted?0:0.5;
     masterGain.connect(audioCtx.destination);
+    if(window.__startMusic)window.__startMusic();
   }catch(e){/* 無音訊裝置時靜默 */}
 }
 function tone(f0,f1,dur,type,vol,delay){
@@ -139,7 +140,14 @@ const SLIME_TYPES={
   green:{r:0.45,hp:1, speed:4.4,score:10, dmg:8, color:0x22c55e,hop:0.55},
   blue: {r:0.65,hp:3, speed:3.2,score:25, dmg:12,color:0x3b82f6,hop:0.7},
   red:  {r:1.0, hp:8, speed:2.1,score:60, dmg:20,color:0xef4444,hop:0.85},
-  gold: {r:0.5, hp:5, speed:5.6,score:150,dmg:15,color:0xfacc15,hop:0.65}
+  gold: {r:0.5, hp:5, speed:5.6,score:150,dmg:15,color:0xfacc15,hop:0.65},
+  fly:  {r:0.5, hp:2, speed:4.8,score:40, dmg:10,color:0xc084fc,hop:0.25,fly:true},
+  bomb: {r:0.62,hp:3, speed:3.9,score:45, dmg:26,color:0x1f2937,hop:0.6,bomb:true},
+  split:{r:0.85,hp:6, speed:2.7,score:70, dmg:14,color:0x2dd4bf,hop:0.75,split:true},
+  mini: {r:0.34,hp:1, speed:5.4,score:15, dmg:6, color:0x5eead4,hop:0.5},
+  spitter:{r:0.7,hp:5,speed:2.5,score:80, dmg:10,color:0xa3e635,hop:0.55,spitter:true},
+  elite:{r:1.25,hp:22,speed:2.6,score:300,dmg:24,color:0x9333ea,hop:0.9,elite:true},
+  boss: {r:2.3, hp:70,speed:2.0,score:1500,dmg:30,color:0xdc2626,hop:1.1,boss:true}
 };
 const SPAWN_POINTS=[ /* Blender XY：操場/光華園/校門/各大樓前 */
   [59,-23],[-52,28],[58,-78],[85,-35],[34,-14],[-4,-10],[-70,10],[-44,34],
@@ -166,12 +174,30 @@ function makeSlime(typeName,x,y,hpBonus,speedMul){
     const gl=new THREE.Mesh(glintGeo,glintMat);
     gl.position.set(sx*0.34+0.04,0.26,0.97);g.add(gl);
   }
+  if(t.fly){const wingMat=new THREE.MeshStandardMaterial({color:0xe9d5ff,transparent:true,opacity:0.75,side:THREE.DoubleSide});
+    for(const sx of[-1,1]){const w=new THREE.Mesh(new THREE.CircleGeometry(0.62,10,0,Math.PI),wingMat);
+      w.position.set(sx*0.85,0.45,-0.1);w.rotation.set(-0.5,sx*0.5,sx*0.7);w.name='wing'+sx;g.add(w);}}
+  if(t.bomb){const spikeMat=new THREE.MeshStandardMaterial({color:0xf97316,roughness:0.4});
+    for(let i=0;i<9;i++){const a=i/9*Math.PI*2;const sp=new THREE.Mesh(new THREE.ConeGeometry(0.13,0.42,7),spikeMat);
+      sp.position.set(Math.cos(a)*0.92,0.25+0.35*Math.sin(i*2.3),Math.sin(a)*0.92);
+      sp.rotation.z=-Math.PI/2;sp.rotation.y=-a;g.add(sp);}
+    const fuse=new THREE.Mesh(new THREE.SphereGeometry(0.16,10,8),new THREE.MeshBasicMaterial({color:0xfacc15}));
+    fuse.position.y=1.12;g.add(fuse);}
+  if(t.elite||t.boss){const crownMat=new THREE.MeshStandardMaterial({color:0xfacc15,metalness:0.65,roughness:0.3});
+    const band=new THREE.Mesh(new THREE.CylinderGeometry(0.52,0.58,0.3,14,1,true),crownMat);
+    band.position.y=0.92;g.add(band);
+    for(let i=0;i<6;i++){const a=i/6*Math.PI*2;const tip=new THREE.Mesh(new THREE.ConeGeometry(0.14,0.42,6),crownMat);
+      tip.position.set(Math.cos(a)*0.52,1.25,Math.sin(a)*0.52);g.add(tip);}}
+  if(t.spitter){const snout=new THREE.Mesh(new THREE.CylinderGeometry(0.2,0.3,0.55,12),
+      new THREE.MeshStandardMaterial({color:0x65a30d,roughness:0.4}));
+    snout.rotation.x=Math.PI/2.4;snout.position.set(0,-0.12,0.95);g.add(snout);}
   const mouth=new THREE.Mesh(new THREE.TorusGeometry(0.16,0.035,8,16,Math.PI),eyeMat);
   mouth.position.set(0,-0.08,0.92);mouth.rotation.z=Math.PI;g.add(mouth);
   g.scale.setScalar(t.r);
   slimeGroup.add(g);
-  const s={type:typeName,x:x,y:y,h:0,hp:t.hp+hpBonus,maxHp:t.hp+hpBonus,
-    speed:t.speed*speedMul,phase:Math.random(),flash:0,punch:0,group:g,bodyMat:bodyMat};
+  const s={type:typeName,x:x,y:y,h:t.fly?2.3:0,hp:t.hp+hpBonus,maxHp:t.hp+hpBonus,
+    speed:t.speed*(speedMul||1),phase:Math.random(),flash:0,punch:0,group:g,bodyMat:bodyMat,
+    fuse:-1,shootCd:1.5+Math.random(),shockCd:4,splitStage:0};
   slimes.push(s);updateHud();return s;
 }
 function removeSlime(s){
@@ -269,6 +295,7 @@ let yaw=0,pitch=0;         // 視角（walk/game 共用）
 const player={x:spawnPoint[0],y:spawnPoint[1],hp:100,maxHp:100,invuln:0,bob:0};
 let score=0,kills=0,wave=0,spawnQueue=[],spawnTimer=0,waveRest=0,runActive=false;
 let fireCooldown=0,recoil=0,shake=0,bannerTimer=0;
+let playerDamage=1,fireRate=6,moveMul=1,shield=0,buffSpeedT=0,buffRapidT=0,buffShieldT=0;
 const keys={};let joyVec={x:0,y:0},firing=false;
 const EYE=1.7,PLAYER_R=0.45;
 
@@ -284,9 +311,9 @@ function updateHud(){
   $('hpBar').style.width=pct+'%';
   $('hpBar').classList.toggle('low',pct<=30);
   $('score').textContent=score;
-  $('wave').textContent=Math.max(1,wave);
   $('remain').textContent=slimes.length+spawnQueue.length;
   $('kills').textContent=kills;
+  if(window.__advHud)window.__advHud();
 }
 function showBanner(text,sec){
   const b=$('waveBanner');b.textContent=text;b.style.display='block';
@@ -324,12 +351,15 @@ function trySpawn(){
   if(!spawnQueue.length||slimes.length>=26)return;
   let x=0,y=0,ok=false;
   for(let tries=0;tries<12&&!ok;tries++){
+    if(spawnQueue.length&&typeof spawnQueue[0]==='object'){
+      x=spawnQueue[0].x;y=spawnQueue[0].y;ok=true;break;}
     const sp=SPAWN_POINTS[Math.floor(Math.random()*SPAWN_POINTS.length)];
     x=sp[0]+(Math.random()*10-5);y=sp[1]+(Math.random()*10-5);
     ok=Math.hypot(x-player.x,y-player.y)>24;
   }
   if(!ok)return; // 離玩家太近就等下一次
-  const type=spawnQueue.shift();
+  const item=spawnQueue.shift();
+  const type=typeof item==='string'?item:item.type;
   const hpBonus=(type==='blue'||type==='red')?Math.floor((wave-1)/3):0;
   const speedMul=1+Math.min(0.6,(wave-1)*0.05);
   const p={x:x,y:y};collideCircle(p,SLIME_TYPES[type].r);
@@ -343,19 +373,26 @@ function startGame(){
   player.hp=player.maxHp;player.invuln=0;
   /* 出生校門內、面向校園（朝北，Blender +y 方向） */
   yaw=0;pitch=0; // yaw=0 時 three 前方 -z = Blender +y（朝北進校園）
-  score=0;kills=0;wave=0;spawnQueue=[];waveRest=1.2;runActive=true;
+  score=0;kills=0;wave=0;spawnQueue=[];waveRest=99999;runActive=true;
+  playerDamage=1;fireRate=6;moveMul=1;shield=0;buffSpeedT=buffRapidT=buffShieldT=0;
+  player.maxHp=100;player.hp=100;
+  if(window.__advReset)window.__advReset();
   resetInput();updateHud();
   setMode('game');
-  showBanner('史萊姆大作戰開始！',1.8);
+  showBanner('第 1 章：校門守衛\n跟著任務光柱出發！',2.2);
 }
 function gameOver(){
   runActive=false;resetInput();
   if(document.pointerLockElement)document.exitPointerLock();
-  $('overInfo').textContent='分數 '+score+'｜撐到第 '+wave+' 波｜擊破史萊姆 '+kills+' 隻';
+  $('overInfo').textContent='分數 '+score+'｜第 '+adv.chapter+' 章｜擊破史萊姆 '+kills+' 隻｜金幣 '+adv.coins;
+  if(window.__advSave)window.__advSave(false);
   sfx.over();setMode('over');
 }
 function damagePlayer(dmg,fromX,fromY){
   if(player.invuln>0||mode!=='game')return;
+  if(shield>0){const absorbed=Math.min(shield,dmg);shield-=absorbed;dmg-=absorbed;
+    if(window.__advHud)window.__advHud();
+    if(dmg<=0){player.invuln=0.5;sfx.hit();showToast('護盾擋下了攻擊！（剩 '+Math.ceil(shield)+'）',1.2);return;}}
   player.hp-=dmg;player.invuln=0.85;shake=0.45;
   const dx=player.x-fromX,dy=player.y-fromY,d=Math.hypot(dx,dy)||1;
   moveCollide(player,dx/d*1.6,dy/d*1.6,PLAYER_R);
@@ -388,7 +425,7 @@ function shoot(){
   const end=_origin.clone().addScaledVector(_dir,best?bestDist:90);
   spawnTracer(muzzleWorld,end);
   if(best){
-    best.hp-=1;best.flash=0.12;best.punch=1;
+    best.hp-=playerDamage;best.flash=0.12;best.punch=1;
     const t=SLIME_TYPES[best.type];
     burst(best.x,best.y,best.h+t.r*0.8,t.color,7,2.2);
     const hm=$('hitmark');hm.style.display='block';
@@ -397,7 +434,9 @@ function shoot(){
       score+=t.score;kills++;
       burst(best.x,best.y,best.h+t.r*0.7,t.color,best.type==='red'?44:28,3.6);
       popup(new THREE.Vector3(best.x,best.h+t.r*1.6,-best.y),'+'+t.score);
-      sfx.pop();removeSlime(best);
+      sfx.pop();
+      if(window.__advKill)window.__advKill(best);
+      removeSlime(best);
     }else sfx.hit();
     updateHud();
   }
@@ -407,7 +446,7 @@ function shoot(){
 function updateGame(dt){
   /* 玩家移動：three 前方 (-sin yaw,-cos yaw) -> Blender (fx, -fz) */
   const run=(keys['shift'])?1.6:1;
-  const speed=6*run;
+  const speed=6*run*moveMul*(buffSpeedT>0?1.45:1);
   let mx=0,my=0; // Blender XY 位移方向
   const fx=-Math.sin(yaw),fy=Math.cos(yaw);       // 前（Blender）
   const rx=Math.cos(yaw),ry=Math.sin(yaw);        // 右（Blender）
@@ -437,15 +476,15 @@ function updateGame(dt){
 
   /* 射擊：約 6 發/秒 */
   fireCooldown-=dt;
-  if(firing&&fireCooldown<=0){shoot();fireCooldown=1/6;}
+  if(firing&&fireCooldown<=0){shoot();fireCooldown=1/(fireRate*(buffRapidT>0?1.9:1));}
   recoil=Math.max(0,recoil-dt*9);
   gun.position.z=-0.5+recoil*0.07;gun.rotation.x=recoil*0.16;
   if(muzzleFlash.visible&&recoil<0.55)muzzleFlash.visible=false;
   muzzleLight.intensity=Math.max(0,muzzleLight.intensity-dt*14);
 
   /* 波次推進 */
-  if(spawnQueue.length){spawnTimer-=dt;if(spawnTimer<=0){trySpawn();spawnTimer=0.7;}}
-  else if(!slimes.length){
+  if(spawnQueue.length){spawnTimer-=dt;if(spawnTimer<=0){trySpawn();trySpawn();spawnTimer=0.45;}}
+  else if(!slimes.length&&waveRest<9000){
     waveRest-=dt;
     if(waveRest<=0){
       if(wave>0){player.hp=Math.min(player.maxHp,player.hp+20);updateHud();}
@@ -464,10 +503,15 @@ function updateGame(dt){
     const hopFreq=1.5+s.speed*0.16;
     const ph=(now*hopFreq+s.phase)%1;
     const air=Math.sin(Math.PI*ph);
-    s.h=air*t.hop;
+    s.h=t.fly?2.25+Math.sin(now*3.1+s.phase*6.28)*0.35:air*t.hop;
+    if(t.fly){const w1=s.group.getObjectByName('wing-1'),w2=s.group.getObjectByName('wing1');
+      const flap=Math.sin(now*22+s.phase*6.28)*0.75;
+      if(w1)w1.rotation.z=-0.7-flap;if(w2)w2.rotation.z=0.7+flap;}
     const moveScale=0.25+0.85*air; // 空中前進、落地停頓的跳躍感
-    if(dist>t.r+PLAYER_R*0.7){
-      const stepLen=s.speed*moveScale*dt;
+    const keepDist=t.spitter?13:(t.r+PLAYER_R*0.7);
+    if(dist>keepDist||(t.spitter&&dist<8)){
+      const dirSign=(t.spitter&&dist<8)?-1:1;
+      const stepLen=s.speed*moveScale*dt*dirSign;
       const steps=Math.max(1,Math.ceil(stepLen/0.18));
       for(let i=0;i<steps;i++){
         s.x+=dx/dist*stepLen/steps;
@@ -485,7 +529,7 @@ function updateGame(dt){
     if(s.flash>0){s.flash-=dt;s.bodyMat.emissive.setHex(0xffffff);s.bodyMat.emissiveIntensity=0.9;}
     else{s.bodyMat.emissive.setHex(t.color);s.bodyMat.emissiveIntensity=0.22;}
     /* 撞到玩家 */
-    if(dist<t.r+PLAYER_R&&s.h<1.1){
+    if(dist<t.r+PLAYER_R&&(t.fly?s.h<2.9:s.h<1.1)&&!t.bomb){
       damagePlayer(t.dmg,s.x,s.y);
       moveCollide(s,-dx/dist*1.2,-dy/dist*1.2,t.r*0.85); // 史萊姆也被彈開
     }
@@ -501,6 +545,7 @@ function updateGame(dt){
       a.x-=dx*push;a.y-=dy*push;b.x+=dx*push;b.y+=dy*push;
     }
   }
+  if(window.__advUpdate)window.__advUpdate(dt);
   if(bannerTimer>0){bannerTimer-=dt;if(bannerTimer<=0)$('waveBanner').style.display='none';}
 }
 
@@ -530,24 +575,27 @@ function setMode(m){
   const prev=mode;mode=m;resetInput();
   controls.enabled=(m==='orbit'||m==='menu');
   controls.autoRotate=(m==='menu');
-  gun.visible=(m==='game'||m==='paused');
-  slimeGroup.visible=(m==='game'||m==='paused'||m==='over');
+  gun.visible=(m==='game'||m==='paused'||m==='upgrade');
+  slimeGroup.visible=(m==='game'||m==='paused'||m==='over'||m==='upgrade'||m==='win');
   if(m!=='game')$('waveBanner').style.display='none';
   $('startScreen').style.display=m==='menu'?'flex':'none';
   $('pauseScreen').style.display=m==='paused'?'flex':'none';
   $('overScreen').style.display=m==='over'?'flex':'none';
+  $('upgradeScreen').style.display=m==='upgrade'?'flex':'none';
+  $('winScreen').style.display=m==='win'?'flex':'none';
   const viewer=(m==='orbit'||m==='walk');
   $('views').style.display=viewer?'flex':'none';
   $('hud').style.display=viewer?'block':'none';
   $('info').style.display=viewer?'block':'none';
   $('barHint').style.display=viewer?'':'none';
-  const inGame=(m==='game'||m==='paused'||m==='over');
+  const inGame=(m==='game'||m==='paused'||m==='over'||m==='upgrade'||m==='win');
   $('gameHud').style.display=inGame?'flex':'none';
   $('crosshair').style.display=m==='game'?'block':'none';
   $('btnPause').style.display=m==='game'?'':'none';
   $('joy').style.display=(m==='walk'||(m==='game'&&IS_TOUCH))?'block':'none';
   $('btnFire').style.display=(m==='game'&&IS_TOUCH)?'block':'none';
-  $('mGame').classList.toggle('on',m==='game'||m==='menu'||m==='paused'||m==='over');
+  if(m!=='game'){$('btnInteract').style.display='none';$('toast').style.display='none';}
+  $('mGame').classList.toggle('on',m==='game'||m==='menu'||m==='paused'||m==='over'||m==='upgrade'||m==='win');
   $('mOrbit').classList.toggle('on',m==='orbit');
   $('mWalk').classList.toggle('on',m==='walk');
   $('btnStart').textContent=runActive?'繼續遊戲':'開始遊戲';
@@ -563,7 +611,7 @@ function setMode(m){
     }
     controls.update();
   }
-  if(m==='paused')$('pauseInfo').textContent='分數 '+score+'｜第 '+Math.max(1,wave)+' 波｜擊破 '+kills+' 隻';
+  if(m==='paused')$('pauseInfo').textContent='分數 '+score+'｜第 '+adv.chapter+' 章｜擊破 '+kills+' 隻｜金幣 '+adv.coins;
 }
 function pauseGame(){
   if(mode!=='game')return;
@@ -684,7 +732,7 @@ $('btnOverToViewer').onclick=()=>{clickSfx();clearSlimes();setMode('orbit');};
 $('btnLabel').onclick=e=>{showLabels=!showLabels;e.target.classList.toggle('on',showLabels);};
 $('btnMute').onclick=e=>{unlockAudio();muted=!muted;
   if(masterGain)masterGain.gain.value=muted?0:0.5;
-  e.target.textContent=muted?'音效：關':'音效：開';};
+  e.target.textContent=muted?'音樂/音效：關':'音樂/音效：開';};
 $('hSlider').addEventListener('input',e=>{camera.position.y=parseFloat(e.target.value);});
 
 /* ---------- 載入模型與碰撞 ---------- */
@@ -765,3 +813,522 @@ window.__game={get mode(){return mode;},startGame:startGame,setMode:setMode,
   makeSlime:makeSlime,shoot:shoot,collideCircle:collideCircle,
   setYawPitch:(y,p)=>{yaw=y;pitch=p;},
   setFiring:v=>{firing=v;}};
+
+/* ================= 冒險模式：寶箱 / 任務 / 闖關 / Boss / 音樂 / 成長 ================= */
+let toastTimer=0;
+function showToast(text,sec){
+  const t=$('toast');t.textContent=text;t.style.display='block';
+  toastTimer=sec||2.4;
+}
+const adv={coins:0,level:1,xp:0,xpNext:40,chapter:1,questIdx:0,questProg:0,
+  chestsOpened:0,badges:0,killQuestBase:0,checkpoints:[],bossSpawned:false,won:false,
+  save:{best:0,unlocked:1,wins:0}};
+try{const sv=JSON.parse(localStorage.getItem('guanghuaAdventure')||'null');
+  if(sv)adv.save=Object.assign(adv.save,sv);}catch(e){}
+function advSave(won){
+  adv.save.best=Math.max(adv.save.best,score);
+  if(won){adv.save.wins=(adv.save.wins||0)+1;adv.save.unlocked=3;}
+  else adv.save.unlocked=Math.max(adv.save.unlocked||1,adv.chapter);
+  try{localStorage.setItem('guanghuaAdventure',JSON.stringify(adv.save));}catch(e){}
+  advSaveInfo();
+}
+function advSaveInfo(){
+  const el=$('saveInfo');if(!el)return;
+  el.textContent='存檔：最高分 '+(adv.save.best||0)+'｜已解鎖第 '+(adv.save.unlocked||1)+' 章｜通關 '+(adv.save.wins||0)+' 次';
+}
+advSaveInfo();
+
+/* ---- 寶箱 ---- */
+const CHEST_SPOTS=[
+  ['校門旁',64,-64],['光華園中央',-52,26],['光華園圓形草坪',-40,38],
+  ['忠孝樓穿廊',-4,-8],['和平—悅學穿廊',-94,13],['體育館前',-59,54],
+  ['信義樓前',-16,48],['綜合大樓前',34,-12],['志學樓前',82,-32],
+  ['操場司令臺旁',46,-8],['圖書館前',-23,39],['仁愛樓前',-44,32]];
+const chestGroup=new THREE.Group();scene.add(chestGroup);
+let chests=[];
+function makeChest(name,x,y){
+  const g=new THREE.Group();
+  const wood=new THREE.MeshStandardMaterial({color:0x92400e,roughness:0.65});
+  const gold=new THREE.MeshStandardMaterial({color:0xfacc15,metalness:0.7,roughness:0.3,emissive:0x854d0e,emissiveIntensity:0.35});
+  const base=new THREE.Mesh(new THREE.BoxGeometry(1.15,0.62,0.8),wood);base.position.y=0.31;g.add(base);
+  const lidPivot=new THREE.Group();lidPivot.position.set(0,0.62,-0.4);g.add(lidPivot);
+  const lid=new THREE.Mesh(new THREE.BoxGeometry(1.2,0.34,0.84),wood);lid.position.set(0,0.17,0.4);lidPivot.add(lid);
+  const band=new THREE.Mesh(new THREE.BoxGeometry(0.2,0.98,0.86),gold);band.position.y=0.48;g.add(band);
+  const lock=new THREE.Mesh(new THREE.BoxGeometry(0.3,0.34,0.12),gold);lock.position.set(0,0.55,0.45);g.add(lock);
+  const glow=new THREE.Mesh(new THREE.SphereGeometry(0.16,10,8),
+    new THREE.MeshBasicMaterial({color:0xffe58a,transparent:true,opacity:0.95}));
+  glow.position.y=1.25;g.add(glow);
+  g.position.set(x,0,-y);g.rotation.y=Math.random()*Math.PI*2;
+  chestGroup.add(g);
+  return {name:name,x:x,y:y,group:g,lid:lidPivot,glow:glow,opened:false,anim:0,phase:Math.random()*6.28};
+}
+function resetChests(){
+  for(const c of chests)chestGroup.remove(c.group);
+  chests=CHEST_SPOTS.map(s=>makeChest(s[0],s[1],s[2]));
+}
+const CHEST_REWARDS=[
+  {id:'heal',label:'補血藥水',desc:'回復 40 體力',apply(){player.hp=Math.min(player.maxHp,player.hp+40);}},
+  {id:'speed',label:'疾風鞋',desc:'移動加速 20 秒',apply(){buffSpeedT=20;}},
+  {id:'rapid',label:'連射水槍',desc:'射速大幅提升 20 秒',apply(){buffRapidT=20;}},
+  {id:'shield',label:'守護護盾',desc:'獲得 40 點護盾',apply(){shield+=40;buffShieldT=999;}},
+  {id:'coins',label:'金幣袋',desc:'金幣 +30',apply(){adv.coins+=30;score+=100;}},
+  {id:'xp',label:'經驗寶石',desc:'經驗 +30',apply(){gainXp(30);}}];
+function openChest(c){
+  if(!c||c.opened)return false;
+  c.opened=true;c.anim=0.0001;adv.chestsOpened++;
+  const r=CHEST_REWARDS[Math.floor(Math.random()*CHEST_REWARDS.length)];
+  r.apply();
+  burst(c.x,c.y,1.1,0xfacc15,42,3.2);
+  popup(new THREE.Vector3(c.x,2.1,-c.y),r.label);
+  showToast('開啟寶箱（'+c.name+'）\n'+r.label+'：'+r.desc,2.6);
+  sfx.wave();tone(988,1319,0.22,'triangle',0.2,0.08);
+  gainXp(12);updateHud();
+  if(QUESTS[adv.questIdx]&&QUESTS[adv.questIdx].type==='chest')advQuestProgress(1);
+  return true;
+}
+function nearestChest(){
+  let best=null,bd=3.0;
+  for(const c of chests){if(c.opened)continue;
+    const d=Math.hypot(c.x-player.x,c.y-player.y);
+    if(d<bd){bd=d;best=c;}}
+  return best;
+}
+
+/* ---- 校園徽章（支線收集） ---- */
+const BADGE_SPOTS=[[58,-58],[-66,34],[59,-40],[-82,8],[100,-52],[-30,58]];
+const badgeGroup=new THREE.Group();scene.add(badgeGroup);
+let badges=[];
+function resetBadges(){
+  for(const b of badges)badgeGroup.remove(b.group);
+  badges=BADGE_SPOTS.map((s,i)=>{
+    const g=new THREE.Group();
+    const disc=new THREE.Mesh(new THREE.CylinderGeometry(0.55,0.55,0.1,24),
+      new THREE.MeshStandardMaterial({color:0xfacc15,metalness:0.75,roughness:0.25,emissive:0x854d0e,emissiveIntensity:0.5}));
+    disc.rotation.x=Math.PI/2;g.add(disc);
+    const star=new THREE.Mesh(new THREE.OctahedronGeometry(0.3),
+      new THREE.MeshBasicMaterial({color:0xfff7cc}));
+    g.add(star);
+    g.position.set(s[0],1.5,-s[1]);badgeGroup.add(g);
+    return {x:s[0],y:s[1],group:g,taken:false,phase:i*1.1};
+  });
+}
+
+/* ---- 任務光柱 ---- */
+const beacon=new THREE.Group();
+const beaconCol=new THREE.Mesh(new THREE.CylinderGeometry(1.5,1.5,26,20,1,true),
+  new THREE.MeshBasicMaterial({color:0xffc845,transparent:true,opacity:0.22,side:THREE.DoubleSide,depthWrite:false}));
+beaconCol.position.y=13;beacon.add(beaconCol);
+const beaconRing=new THREE.Mesh(new THREE.TorusGeometry(1.7,0.1,8,36),
+  new THREE.MeshBasicMaterial({color:0xffc845}));
+beaconRing.rotation.x=Math.PI/2;beaconRing.position.y=0.25;beacon.add(beaconRing);
+const beaconGem=new THREE.Mesh(new THREE.OctahedronGeometry(0.65),
+  new THREE.MeshBasicMaterial({color:0xffe58a}));
+beaconGem.position.y=4.2;beacon.add(beaconGem);
+beacon.visible=false;scene.add(beacon);
+function setBeacon(x,y){beacon.position.set(x,0,-y);beacon.visible=true;}
+
+/* ---- 任務鏈 / 三章 ---- */
+const QUESTS=[
+  {chapter:1,title:'第 1 章・校門守衛',text:'前往校門集合點',type:'reach',x:58,y:-64,r:5,reward:20},
+  {chapter:1,title:'第 1 章・校門守衛',text:'擊退校門口的史萊姆',type:'kills',need:6,reward:40,
+   spawn:['green','green','green','blue','fly','green','bomb','blue']},
+  {chapter:2,title:'第 2 章・光華園尋寶',text:'到光華園開啟 1 個寶箱',type:'chest',need:1,x:-52,y:28,r:8,reward:40},
+  {chapter:2,title:'第 2 章・光華園尋寶',text:'收集校園徽章',type:'badges',need:3,reward:60},
+  {chapter:2,title:'第 2 章・大樓巡邏',text:'巡邏忠孝樓、和平—悅學穿廊、體育館',type:'checkpoints',reward:80,
+   points:[['忠孝樓穿廊',-4,-8],['和平—悅學穿廊',-94,13],['體育館前',-59,54]],
+   spawn:['fly','spitter','split','blue','bomb','elite','fly','spitter']},
+  {chapter:3,title:'第 3 章・操場決戰',text:'前往操場，迎戰史萊姆王！',type:'reach',x:59,y:-23,r:9,reward:50},
+  {chapter:3,title:'第 3 章・操場決戰',text:'擊敗史萊姆王',type:'boss',need:1,reward:500}];
+function questHud(){
+  const q=QUESTS[adv.questIdx];
+  $('chapter').textContent=adv.chapter;
+  $('coins').textContent=adv.coins;
+  $('plevel').textContent=adv.level;
+  $('xpBar').style.width=clamp(adv.xp/adv.xpNext*100,0,100)+'%';
+  const buffs=[];
+  if(buffSpeedT>0)buffs.push('疾風'+Math.ceil(buffSpeedT)+'s');
+  if(buffRapidT>0)buffs.push('連射'+Math.ceil(buffRapidT)+'s');
+  if(shield>0)buffs.push('護盾'+Math.ceil(shield));
+  $('buffs').textContent=buffs.join(' ');
+  if(!q){$('questTitle').textContent='任務完成';$('questText').textContent='校園恢復和平！';
+    $('questProg').textContent='寶箱 '+adv.chestsOpened+'｜徽章 '+adv.badges;return;}
+  $('questTitle').textContent=q.title;
+  $('questText').textContent=q.text;
+  let prog='';
+  if(q.type==='kills'||q.type==='badges'||q.type==='chest'||q.type==='boss')
+    prog='進度 '+Math.min(adv.questProg,q.need||1)+' / '+(q.need||1);
+  else if(q.type==='checkpoints')
+    prog='已巡邏 '+adv.checkpoints.filter(Boolean).length+' / '+q.points.length+
+      (adv.checkpoints.some(v=>!v)?'（下一站：'+q.points[adv.checkpoints.findIndex(v=>!v)][0]+'）':'');
+  const tx=q.type==='checkpoints'?(q.points[adv.checkpoints.findIndex(v=>!v)]||[])[1]:q.x;
+  const ty=q.type==='checkpoints'?(q.points[adv.checkpoints.findIndex(v=>!v)]||[])[2]:q.y;
+  if(tx!==undefined&&tx!==null){
+    const d=Math.hypot(tx-player.x,ty-player.y);
+    prog+=(prog?'｜':'')+'距離 '+Math.round(d)+' 公尺';
+  }
+  prog+='｜寶箱 '+adv.chestsOpened+'｜徽章 '+adv.badges+'/6';
+  $('questProg').textContent=prog;
+}
+window.__advHud=questHud;
+function spawnAt(type,x,y){
+  const p={x:x,y:y};collideCircle(p,SLIME_TYPES[type].r*0.85);
+  const s=makeSlime(type,p.x,p.y,0,1);
+  burst(p.x,p.y,0.6,SLIME_TYPES[type].color,10,1.8);
+  return s;
+}
+function spawnQuestEnemies(list){
+  const pts=[[59,-23],[-52,28],[58,-62],[85,-35],[-4,-14],[-70,10],[-59,50],[34,-16]];
+  list.forEach((type,i)=>{
+    const base=pts[i%pts.length];
+    spawnQueue.push({type:type,x:base[0]+(Math.random()*12-6),y:base[1]+(Math.random()*12-6)});
+  });
+}
+function startQuest(idx){
+  adv.questIdx=idx;adv.questProg=0;
+  const q=QUESTS[idx];
+  if(!q){winGame();return;}
+  if(q.chapter!==adv.chapter){
+    adv.chapter=q.chapter;
+    showBanner('第 '+q.chapter+' 章\n'+q.title.split('・')[1],2.4);
+    player.hp=Math.min(player.maxHp,player.hp+30);
+  }
+  adv.checkpoints=q.type==='checkpoints'?q.points.map(()=>false):[];
+  if(q.spawn)spawnQuestEnemies(q.spawn);
+  if(q.type==='boss'&&!adv.bossSpawned){
+    adv.bossSpawned=true;
+    const boss=spawnAt('boss',59,-23);
+    showBanner('史萊姆王出現了！\n小心衝擊波與分裂小史萊姆',3);
+    sfx.over();
+  }
+  updateBeacon();questHud();updateHud();
+}
+function updateBeacon(){
+  const q=QUESTS[adv.questIdx];
+  if(!q){beacon.visible=false;return;}
+  if(q.type==='checkpoints'){
+    const i=adv.checkpoints.findIndex(v=>!v);
+    if(i>=0)setBeacon(q.points[i][1],q.points[i][2]);else beacon.visible=false;
+  }else if(q.x!==undefined)setBeacon(q.x,q.y);
+  else if(q.type==='badges'){
+    const b=badges.find(b=>!b.taken);
+    if(b)setBeacon(b.x,b.y);else beacon.visible=false;
+  }else if(q.type==='boss'){
+    const boss=slimes.find(s=>s.type==='boss');
+    if(boss)setBeacon(boss.x,boss.y);else beacon.visible=false;
+  }else beacon.visible=false;
+}
+function advQuestProgress(n){
+  const q=QUESTS[adv.questIdx];if(!q)return;
+  adv.questProg+=n;
+  if(adv.questProg>=(q.need||1))completeQuest();
+  else questHud();
+}
+function completeQuest(){
+  const q=QUESTS[adv.questIdx];if(!q)return;
+  adv.coins+=q.reward;score+=q.reward*2;
+  showToast('任務完成：'+q.text+'\n金幣 +'+q.reward,2.6);
+  sfx.wave();gainXp(25);advSave(false);
+  startQuest(adv.questIdx+1);updateHud();
+}
+function winGame(){
+  if(adv.won)return;adv.won=true;runActive=false;resetInput();
+  advSave(true);
+  if(document.pointerLockElement)document.exitPointerLock();
+  $('winInfo').textContent='分數 '+score+'｜金幣 '+adv.coins+'｜擊破 '+kills+
+    ' 隻｜寶箱 '+adv.chestsOpened+' 個｜徽章 '+adv.badges+'/6｜等級 '+adv.level;
+  sfx.wave();tone(784,1047,0.4,'triangle',0.22,0.3);
+  setMode('win');
+}
+
+/* ---- 成長：經驗 / 升級三選一 ---- */
+const UPGRADES=[
+  {id:'dmg',label:'水壓強化',desc:'射擊傷害 +1',apply(){playerDamage+=1;}},
+  {id:'rate',label:'連射模組',desc:'射速 +35%',apply(){fireRate*=1.35;}},
+  {id:'speed',label:'輕便跑鞋',desc:'移動速度 +18%',apply(){moveMul*=1.18;}},
+  {id:'hp',label:'體力上限',desc:'體力上限 +25 並回復 25',apply(){player.maxHp+=25;player.hp+=25;}},
+  {id:'shield',label:'守護結界',desc:'立即獲得 50 護盾',apply(){shield+=50;}},
+  {id:'magnet',label:'金幣磁吸',desc:'徽章與寶箱感應範圍變大，金幣 +20',apply(){adv.coins+=20;}}];
+let pendingLevels=0;
+function gainXp(n){
+  if(!runActive&&mode!=='game')return;
+  adv.xp+=n;
+  while(adv.xp>=adv.xpNext){adv.xp-=adv.xpNext;adv.level++;adv.xpNext=Math.round(adv.xpNext*1.45);pendingLevels++;}
+  questHud();
+  if(pendingLevels>0&&mode==='game')openUpgrade();
+}
+function openUpgrade(){
+  resetInput();
+  const pool=UPGRADES.slice();const picks=[];
+  while(picks.length<3&&pool.length)picks.push(pool.splice(Math.floor(Math.random()*pool.length),1)[0]);
+  const box=$('upgradeBtns');box.innerHTML='';
+  picks.forEach((u,i)=>{
+    const b=document.createElement('button');
+    b.innerHTML=(i+1)+'. '+u.label+'<small>'+u.desc+'</small>';
+    b.onclick=()=>chooseUpgrade(u);
+    box.appendChild(b);
+  });
+  window.__upgradePicks=picks;
+  setMode('upgrade');
+  if(document.pointerLockElement)document.exitPointerLock();
+  sfx.wave();
+}
+function chooseUpgrade(u){
+  if(mode!=='upgrade')return;
+  u.apply();pendingLevels=Math.max(0,pendingLevels-1);
+  showToast('強化：'+u.label,1.8);updateHud();
+  if(pendingLevels>0){openUpgrade();return;}
+  setMode('game');lockPointer();
+}
+addEventListener('keydown',e=>{
+  if(mode==='upgrade'&&['1','2','3'].includes(e.key)){
+    const u=(window.__upgradePicks||[])[Number(e.key)-1];
+    if(u)chooseUpgrade(u);
+  }
+  if(mode==='game'&&(e.key==='e'||e.key==='E')){
+    const c=nearestChest();if(c)openChest(c);
+  }
+});
+$('btnInteract').onclick=()=>{unlockAudio();const c=nearestChest();if(c)openChest(c);};
+$('btnWinRestart').onclick=()=>{clickSfx();startGame();lockPointer();};
+$('btnWinToViewer').onclick=()=>{clickSfx();clearSlimes();setMode('orbit');};
+
+/* ---- 敵人特殊行為 / 酸液 / 衝擊波 ---- */
+const acidGroup=new THREE.Group();scene.add(acidGroup);
+let acids=[]; // {x,y,h,vx,vy,vh,mesh}
+function spitAcid(s){
+  const dx=player.x-s.x,dy=player.y-s.y,d=Math.hypot(dx,dy)||1;
+  const mesh=new THREE.Mesh(new THREE.SphereGeometry(0.22,12,10),
+    new THREE.MeshBasicMaterial({color:0xa3e635}));
+  acidGroup.add(mesh);
+  acids.push({x:s.x,y:s.y,h:1.1,vx:dx/d*11,vy:dy/d*11,vh:3.2,mesh:mesh,life:3});
+  tone(300,900,0.16,'sine',0.12);
+}
+const shockGroup=new THREE.Group();scene.add(shockGroup);
+let shocks=[]; // {x,y,r,mesh,hitDone}
+function bossShockwave(s){
+  const mesh=new THREE.Mesh(new THREE.TorusGeometry(1,0.14,8,48),
+    new THREE.MeshBasicMaterial({color:0xff6b35,transparent:true,opacity:0.9}));
+  mesh.rotation.x=Math.PI/2;mesh.position.set(s.x,0.35,-s.y);
+  shockGroup.add(mesh);
+  shocks.push({x:s.x,y:s.y,r:1,mesh:mesh,hitDone:false});
+  burst(s.x,s.y,0.5,0xff6b35,36,4.5);
+  noiseBurst(0.35,0.3,500);shake=Math.max(shake,0.5);
+  showToast('史萊姆王衝擊波！跳開距離或拉開！',1.4);
+}
+function explodeBomb(s){
+  burst(s.x,s.y,0.8,0xf97316,55,5);
+  burst(s.x,s.y,0.8,0x1f2937,30,3.5);
+  noiseBurst(0.4,0.4,700);shake=Math.max(shake,0.6);
+  const d=Math.hypot(player.x-s.x,player.y-s.y);
+  if(d<4.2)damagePlayer(26,s.x,s.y);
+}
+window.__advKill=function(s){
+  adv.coins+=Math.max(1,Math.round(SLIME_TYPES[s.type].score/10));
+  gainXp(s.type==='boss'?120:s.type==='elite'?40:10);
+  const q=QUESTS[adv.questIdx];
+  if(s.type==='split'){
+    for(let i=0;i<2;i++)spawnAt('mini',s.x+(Math.random()*2-1),s.y+(Math.random()*2-1));
+    showToast('分裂史萊姆裂成小史萊姆了！',1.3);
+  }
+  if(s.type==='bomb')explodeBomb(s);
+  if(q&&q.type==='kills')advQuestProgress(1);
+  if(q&&q.type==='boss'&&s.type==='boss')advQuestProgress(1);
+  questHud();
+};
+
+/* ---- 程序音樂：探索 / 戰鬥 / Boss ---- */
+const music={step:0,nextTime:0,timer:null,intensity:0};
+const CHORDS=[[220,261.6,329.6],[174.6,220,261.6],[196,246.9,293.7],[164.8,196,246.9]]; // Am F G Em
+const MELODY=[440,0,523.3,659.3,0,587.3,523.3,0,440,0,392,440,523.3,0,0,0,
+              349.2,0,440,523.3,0,466.2,440,0,392,0,329.6,392,440,0,0,0];
+function musicNote(freq,time,dur,type,vol){
+  if(!audioCtx||muted||!freq)return;
+  const o=audioCtx.createOscillator(),g=audioCtx.createGain();
+  o.type=type;o.frequency.value=freq;
+  g.gain.setValueAtTime(0,time);
+  g.gain.linearRampToValueAtTime(vol,time+0.02);
+  g.gain.exponentialRampToValueAtTime(0.001,time+dur);
+  o.connect(g);g.connect(masterGain);o.start(time);o.stop(time+dur+0.05);
+}
+function musicDrum(time,vol,high){
+  if(!audioCtx||muted)return;
+  const n=Math.floor(audioCtx.sampleRate*0.07);
+  const buf=audioCtx.createBuffer(1,n,audioCtx.sampleRate);
+  const ch=buf.getChannelData(0);
+  for(let i=0;i<n;i++)ch[i]=(Math.random()*2-1)*(1-i/n);
+  const src=audioCtx.createBufferSource();src.buffer=buf;
+  const f=audioCtx.createBiquadFilter();f.type=high?'highpass':'lowpass';
+  f.frequency.value=high?6000:220;
+  const g=audioCtx.createGain();g.gain.value=vol;
+  src.connect(f);f.connect(g);g.connect(masterGain);src.start(time);
+}
+function scheduleMusic(){
+  if(!audioCtx)return;
+  const spb=60/132/2; // 132 BPM 八分音符
+  while(music.nextTime<audioCtx.currentTime+0.28){
+    const step=music.step,t=music.nextTime;
+    const chord=CHORDS[Math.floor(step/8)%4];
+    const inten=music.intensity;
+    if(step%8===0)chord.forEach(f=>musicNote(f,t,spb*8,'triangle',0.045));
+    musicNote(chord[0]/2,t,spb*1.8,'sine',inten>0?0.13:0.08);
+    if(inten>0&&step%2===1)musicNote(chord[0]/2,t,spb,'sine',0.07);
+    const mel=MELODY[step%32];
+    if(mel)musicNote(mel*(inten===2?1.5:1),t,spb*1.7,'square',inten===2?0.05:0.035);
+    if(inten>0){
+      if(step%4===0)musicDrum(t,0.16,false);
+      if(step%4===2)musicDrum(t,0.10,true);
+      if(inten===2&&step%2===0)musicDrum(t,0.05,true);
+    }
+    music.step++;music.nextTime+=spb;
+  }
+}
+function startMusic(){
+  if(!audioCtx||music.timer)return;
+  music.nextTime=audioCtx.currentTime+0.06;music.step=0;
+  music.timer=setInterval(scheduleMusic,90);
+}
+window.__startMusic=startMusic;
+
+/* ---- 冒險主更新 ---- */
+window.__advReset=function(){
+  adv.coins=0;adv.level=1;adv.xp=0;adv.xpNext=40;adv.chapter=1;
+  adv.chestsOpened=0;adv.badges=0;adv.bossSpawned=false;adv.won=false;pendingLevels=0;
+  for(const a of acids)acidGroup.remove(a.mesh);acids=[];
+  for(const sh of shocks)shockGroup.remove(sh.mesh);shocks=[];
+  resetChests();resetBadges();
+  chestGroup.visible=true;badgeGroup.visible=true;
+  startQuest(0);
+};
+window.__advSave=advSave;
+window.__advUpdate=function(dt){
+  buffSpeedT=Math.max(0,buffSpeedT-dt);
+  buffRapidT=Math.max(0,buffRapidT-dt);
+  if(toastTimer>0){toastTimer-=dt;if(toastTimer<=0)$('toast').style.display='none';}
+  const now=performance.now()/1000;
+  /* 寶箱動畫 + 互動提示 */
+  for(const c of chests){
+    c.glow.visible=!c.opened;
+    if(!c.opened)c.glow.position.y=1.25+Math.sin(now*3+c.phase)*0.12;
+    if(c.anim>0&&c.anim<1){c.anim=Math.min(1,c.anim+dt*1.8);
+      c.lid.rotation.x=-1.9*(1-Math.pow(1-c.anim,3));}
+  }
+  const near=nearestChest();
+  const ib=$('btnInteract');
+  if(near){ib.style.display='block';ib.textContent='開啟寶箱：'+near.name+(IS_TOUCH?'':'（E）');}
+  else ib.style.display='none';
+  /* 徽章 */
+  for(const b of badges){
+    if(b.taken)continue;
+    b.group.rotation.y=now*2.4+b.phase;
+    b.group.position.y=1.5+Math.sin(now*2.6+b.phase)*0.22;
+    if(Math.hypot(b.x-player.x,b.y-player.y)<1.7){
+      b.taken=true;b.group.visible=false;adv.badges++;
+      adv.coins+=15;score+=80;
+      burst(b.x,b.y,1.6,0xfacc15,30,3);
+      showToast('收集校園徽章 '+adv.badges+'/6（金幣 +15）',2);
+      sfx.wave();gainXp(15);
+      const q=QUESTS[adv.questIdx];
+      if(q&&q.type==='badges')advQuestProgress(1);
+      updateBeacon();updateHud();
+    }
+  }
+  /* 任務到達判定 */
+  const q=QUESTS[adv.questIdx];
+  if(q){
+    if(q.type==='reach'&&Math.hypot(q.x-player.x,q.y-player.y)<q.r)completeQuest();
+    else if(q.type==='checkpoints'){
+      const i=adv.checkpoints.findIndex(v=>!v);
+      if(i>=0&&Math.hypot(q.points[i][1]-player.x,q.points[i][2]-player.y)<5){
+        adv.checkpoints[i]=true;
+        showToast('巡邏完成：'+q.points[i][0],1.8);sfx.wave();gainXp(12);
+        if(adv.checkpoints.every(Boolean))completeQuest();
+        else{updateBeacon();questHud();}
+      }
+    }
+    if(q.type==='boss')updateBeacon();
+  }
+  /* 敵人特殊行為 */
+  for(let i=slimes.length-1;i>=0;i--){
+    const s=slimes[i],t=SLIME_TYPES[s.type];
+    const dist=Math.hypot(player.x-s.x,player.y-s.y);
+    if(t.bomb){
+      if(s.fuse<0&&dist<3.2){s.fuse=0.85;showToast('爆炸史萊姆要爆了，快跑！',1.1);tone(1200,1600,0.12,'square',0.14);}
+      if(s.fuse>=0){
+        s.fuse-=dt;
+        s.bodyMat.emissive.setHex(Math.floor(now*14)%2?0xffffff:0xf97316);
+        s.bodyMat.emissiveIntensity=1;
+        if(s.fuse<0){explodeBomb(s);removeSlime(s);continue;}
+      }
+    }
+    if(t.spitter&&dist<26&&dist>5){
+      s.shootCd-=dt;
+      if(s.shootCd<=0){spitAcid(s);s.shootCd=2.4+Math.random()*0.8;}
+    }
+    if(t.boss){
+      s.shockCd-=dt;
+      if(s.shockCd<=0&&dist<24){bossShockwave(s);s.shockCd=5.5;}
+      const frac=s.hp/s.maxHp;
+      const stage=frac<0.33?2:(frac<0.66?1:0);
+      if(stage>s.splitStage){
+        s.splitStage=stage;
+        for(let k=0;k<4;k++)spawnAt(k%2?'mini':'green',s.x+(Math.random()*6-3),s.y+(Math.random()*6-3));
+        showToast('史萊姆王分裂出小史萊姆！',1.8);
+      }
+    }
+  }
+  /* 酸液 */
+  for(let i=acids.length-1;i>=0;i--){
+    const a=acids[i];a.life-=dt;
+    a.x+=a.vx*dt;a.y+=a.vy*dt;a.h+=a.vh*dt;a.vh-=8.5*dt;
+    a.mesh.position.set(a.x,Math.max(0.15,a.h),-a.y);
+    const hitPlayer=Math.hypot(a.x-player.x,a.y-player.y)<0.75&&a.h<2.1;
+    if(hitPlayer){damagePlayer(12,a.x-a.vx*0.1,a.y-a.vy*0.1);
+      burst(a.x,a.y,1.2,0xa3e635,16,2.4);}
+    if(hitPlayer||a.h<=0.12||a.life<=0){
+      if(!hitPlayer)burst(a.x,a.y,0.3,0xa3e635,10,1.8);
+      acidGroup.remove(a.mesh);acids.splice(i,1);
+    }
+  }
+  /* 衝擊波 */
+  for(let i=shocks.length-1;i>=0;i--){
+    const sh=shocks[i];sh.r+=dt*11;
+    sh.mesh.scale.set(sh.r,sh.r,1);
+    sh.mesh.material.opacity=Math.max(0,0.9-sh.r/16);
+    const d=Math.hypot(player.x-sh.x,player.y-sh.y);
+    if(!sh.hitDone&&Math.abs(d-sh.r)<0.9){
+      sh.hitDone=true;damagePlayer(16,sh.x,sh.y);
+    }
+    if(sh.r>17){shockGroup.remove(sh.mesh);shocks.splice(i,1);}
+  }
+  /* 光柱動畫 */
+  if(beacon.visible){
+    beaconRing.rotation.z=now*1.6;
+    beaconGem.position.y=4.2+Math.sin(now*2.8)*0.45;
+    beaconGem.rotation.y=now*2.2;
+    beaconCol.material.opacity=0.16+0.09*Math.sin(now*3.4);
+  }
+  /* 音樂強度 */
+  const bossAlive=slimes.some(s=>s.type==='boss');
+  const nearEnemy=slimes.some(s=>Math.hypot(s.x-player.x,s.y-player.y)<34);
+  music.intensity=bossAlive?2:(nearEnemy?1:0);
+  questHud();
+};
+/* 檢視模式隱藏冒險物件 */
+const _setMode=setMode;
+setMode=function(m){
+  _setMode(m);
+  const show=(m==='game'||m==='paused'||m==='over'||m==='upgrade'||m==='win');
+  chestGroup.visible=show;badgeGroup.visible=show;
+  beacon.visible=show&&!!QUESTS[adv.questIdx];
+  if(show)updateBeacon();
+};
+/* 擴充除錯把手 */
+Object.assign(window.__game,{
+  openChest:openChest,nearestChest:nearestChest,spawnAt:spawnAt,
+  completeQuest:completeQuest,startQuest:startQuest,gainXp:gainXp,
+  chooseUpgrade:u=>chooseUpgrade(u),
+  teleport:(x,y)=>{player.x=x;player.y=y;},
+  quests:QUESTS});
+Object.defineProperties(window.__game,{
+  adv:{get:()=>adv},chests:{get:()=>chests},badges:{get:()=>badges},
+  music:{get:()=>music},acids:{get:()=>acids},shocks:{get:()=>shocks}});
