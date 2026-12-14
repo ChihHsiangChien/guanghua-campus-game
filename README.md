@@ -103,8 +103,9 @@
   照片確認已砍除者不種，平臺統計數字已過時不依統計補種
 - **可進入空間**：8 棟 1 樓中空共 96 間空教室（走廊、隔間門洞、黑板、天花燈）、
   忠孝樓中間穿廊、和平樓往悅學樓穿廊、綜合大樓大廳、體育館大空間；
-  全校矮牆＋欄杆圍牆圍起，校門留開口
-- **碰撞**：建模腳本輸出 `collision.json`（420 段線段），玩家與史萊姆以圓形對線段
+  全校矮牆＋欄杆圍牆圍起，校門留開口；南側圍牆為直線（校門直線連到和平樓南側），
+  整段在風雨走廊與外側樹列之外
+- **碰撞**：建模腳本輸出 `collision.json`（417 段線段），玩家與史萊姆以圓形對線段
   推擠滑動，半徑小於門寬，可進穿廊與教室
 
 > 教室空間為遊戲用簡化隔間（空教室），非實際平面配置，請勿作為校園平面圖使用。
@@ -120,7 +121,7 @@
 | `guanghua_campus.glb` | 校園模型（約 15 MB，換新版直接覆蓋同名檔） |
 | `collision.json` | 碰撞線段與出生點（可缺，缺了用內建校園邊界矩形） |
 | `build_single.py` | 打包成單檔 HTML（GLB base64 內嵌，離線／Drive 分享用） |
-| `docs/` | README 截圖 |
+| `docs/` | 知識文件與 README 截圖（見下） |
 
 - 座標：Blender (x, y, z) → three (x, z, -y)；遊戲邏輯用 Blender XY 平面公尺座標
 - 渲染：DPR 上限 2、deltaTime 上限 0.05（防切分頁暴衝）、粒子池（900 顆 Points）
@@ -145,6 +146,17 @@ cd game && python3 -m http.server 8000
 python3 build_single.py            # 輸出 ../光華國中校園立體檢視器.html
 python3 build_single.py --glb 新模型.glb --collision collision.json
 ```
+
+## 知識文件
+
+接手開發先讀 `docs/`，不靠對話就能續作：
+
+- [docs/MODELING_NOTES.md](docs/MODELING_NOTES.md)：校園建模知識——各棟歸屬與特徵、
+  設施、樹木原則、資料來源、現況限制
+- [docs/GAME_DESIGN.md](docs/GAME_DESIGN.md)：遊戲設計——任務鏈、寶箱、敵人、Boss、
+  音樂、成長存檔、操作與平衡參數位置
+- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)：開發流程——建模匯出、碰撞生成、
+  單檔打包、部署 Pages、驗證方法
 
 ## 已知限制
 
