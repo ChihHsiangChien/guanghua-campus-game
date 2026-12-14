@@ -1,0 +1,96 @@
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100dvh;overflow:hidden;overscroll-behavior:none;
+  font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;background:#9db8cc}
+#app{position:fixed;inset:0;touch-action:none}
+#app canvas{display:block;touch-action:none}
+button{font-family:inherit;font-size:15px;padding:9px 13px;border:0;border-radius:9px;
+  background:#fff;color:#17324a;cursor:pointer;min-height:44px;touch-action:manipulation}
+button.on{background:#ffc845;font-weight:700}
+button:active{transform:scale(.97)}
+
+/* 頂部列 */
+#bar{position:absolute;top:0;left:0;right:0;z-index:20;display:flex;flex-wrap:wrap;gap:6px;align-items:center;
+  padding:calc(8px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) 8px calc(8px + env(safe-area-inset-left));
+  background:linear-gradient(rgba(20,35,50,.82),rgba(20,35,50,.55));color:#fff}
+#bar b{font-size:17px;margin-right:2px}
+#barHint{font-size:13px;opacity:.9}
+
+/* 檢視模式 */
+#views{position:absolute;left:calc(8px + env(safe-area-inset-left));bottom:calc(8px + env(safe-area-inset-bottom));
+  display:flex;flex-wrap:wrap;gap:6px;max-width:72%;z-index:15}
+#views button{background:rgba(255,255,255,.92)}
+#hud{position:absolute;right:calc(8px + env(safe-area-inset-right));top:76px;z-index:15;
+  background:rgba(20,35,50,.78);color:#fff;border-radius:10px;padding:9px 12px;font-size:15px;line-height:1.55;min-width:150px}
+#hud input{width:150px;height:28px}
+#info{position:absolute;right:calc(8px + env(safe-area-inset-right));bottom:calc(8px + env(safe-area-inset-bottom));
+  background:rgba(20,35,50,.85);color:#fff;border-radius:10px;padding:10px 14px;font-size:16px;z-index:15;max-width:44%}
+.lbl{position:absolute;transform:translate(-50%,-100%);background:rgba(20,35,50,.82);color:#fff;
+  padding:3px 8px;border-radius:7px;font-size:14px;white-space:nowrap;pointer-events:none;z-index:10}
+
+/* 遊戲 HUD */
+#gameHud{position:absolute;left:0;right:0;top:64px;z-index:15;pointer-events:none;
+  display:flex;justify-content:space-between;align-items:flex-start;
+  padding:0 calc(12px + env(safe-area-inset-right)) 0 calc(12px + env(safe-area-inset-left))}
+#hpWrap{background:rgba(20,35,50,.72);border-radius:10px;padding:8px 12px;color:#fff;min-width:190px}
+#hpLabel{font-size:15px;font-weight:700;margin-bottom:5px}
+#hpBarBg{height:16px;border-radius:8px;background:rgba(255,255,255,.25);overflow:hidden}
+#hpBar{height:100%;width:100%;border-radius:8px;background:linear-gradient(90deg,#34d399,#a3e635);
+  transition:width .18s ease}
+#hpBar.low{background:linear-gradient(90deg,#ef4444,#f97316)}
+#scoreBox{background:rgba(20,35,50,.72);border-radius:10px;padding:8px 14px;color:#fff;
+  font-size:16px;line-height:1.5;text-align:right}
+#scoreBox b{color:#ffc845;font-size:19px}
+#crosshair{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:16;pointer-events:none}
+#crosshair span{display:block;width:6px;height:6px;border-radius:50%;background:#fff;
+  box-shadow:0 0 0 2px rgba(0,0,0,.45),0 0 8px rgba(0,0,0,.4)}
+#hitmark{position:absolute;left:50%;top:50%;transform:translate(-50%,-140%);z-index:16;pointer-events:none;
+  color:#ffc845;font-size:22px;font-weight:900;text-shadow:0 1px 3px rgba(0,0,0,.7)}
+#waveBanner{position:absolute;left:50%;top:30%;width:92vw;transform:translate(-50%,-50%);z-index:17;pointer-events:none;
+  color:#fff;font-size:clamp(28px,6vw,52px);font-weight:900;text-align:center;line-height:1.3;
+  text-shadow:0 3px 14px rgba(0,0,0,.65);white-space:pre-line}
+#dmgFlash{position:absolute;inset:0;z-index:14;pointer-events:none;opacity:0;
+  background:radial-gradient(ellipse at center,transparent 45%,rgba(220,38,38,.55) 100%)}
+#popups{position:absolute;inset:0;z-index:16;pointer-events:none;overflow:hidden}
+.popup{position:absolute;transform:translate(-50%,-50%);color:#ffc845;font-weight:900;font-size:20px;
+  text-shadow:0 2px 5px rgba(0,0,0,.75);animation:popFloat .9s ease-out forwards}
+@keyframes popFloat{from{opacity:1;margin-top:0}to{opacity:0;margin-top:-56px}}
+
+/* 觸控控制 */
+#joy{position:absolute;left:calc(20px + env(safe-area-inset-left));bottom:calc(96px + env(safe-area-inset-bottom));
+  width:128px;height:128px;border-radius:50%;z-index:18;touch-action:none;
+  background:rgba(255,255,255,.22);border:2px solid rgba(255,255,255,.75)}
+#knob{position:absolute;left:42px;top:42px;width:44px;height:44px;border-radius:50%;
+  background:rgba(255,255,255,.92);box-shadow:0 2px 8px rgba(0,0,0,.35)}
+#btnFire{position:absolute;right:calc(24px + env(safe-area-inset-right));bottom:calc(96px + env(safe-area-inset-bottom));
+  width:104px;height:104px;border-radius:50%;z-index:18;touch-action:none;
+  font-size:24px;font-weight:900;color:#fff;background:radial-gradient(circle at 35% 30%,#fca5a5,#dc2626 70%);
+  border:3px solid rgba(255,255,255,.85);box-shadow:0 4px 16px rgba(0,0,0,.4)}
+#btnFire.held{background:radial-gradient(circle at 35% 30%,#fecaca,#ef4444 70%);transform:scale(.94)}
+
+/* 全屏覆蓋畫面 */
+.overlay{position:absolute;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;
+  background:rgba(10,25,40,.45);padding:calc(12px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom));
+  touch-action:pan-y;overflow-y:auto}
+.panel{background:rgba(255,255,255,.96);border-radius:20px;padding:26px 30px;max-width:560px;width:100%;
+  text-align:center;box-shadow:0 18px 50px rgba(0,0,0,.45);margin:auto}
+.panel h1{margin:0 0 8px;font-size:clamp(30px,7vw,44px);line-height:1.25;color:#14532d}
+.panel .sub{margin:0 0 14px;font-size:17px;color:#334155}
+.howto{text-align:left;background:#f1f5f9;border-radius:12px;padding:12px 16px;margin-bottom:18px;
+  font-size:15px;line-height:1.65;color:#1e293b}
+.howto p{margin:6px 0}
+.dot{display:inline-block;width:13px;height:13px;border-radius:50%;margin:0 3px 0 8px;vertical-align:-1px;
+  box-shadow:inset -2px -3px 4px rgba(0,0,0,.25)}
+.bigBtn{display:block;width:100%;font-size:24px;font-weight:900;padding:16px;border-radius:14px;color:#fff;
+  background:linear-gradient(180deg,#22c55e,#15803d);box-shadow:0 6px 18px rgba(21,128,61,.45);min-height:64px}
+.rowBtns{display:flex;gap:10px;margin-top:12px}
+.rowBtns button{flex:1;font-size:16px;padding:13px;background:#e2e8f0;font-weight:700}
+
+#loading{position:absolute;inset:0;z-index:40;display:flex;align-items:center;justify-content:center;
+  color:#fff;font-size:21px;background:#5b7d99;text-align:center;padding:20px}
+
+@media(max-width:700px){
+  #views{max-width:58%}#info{max-width:38%;font-size:14px}#hud{top:124px}
+  #barHint{display:none}#gameHud{top:118px}
+  #hpWrap{min-width:140px}#scoreBox{font-size:14px}#scoreBox b{font-size:16px}
+  .panel{padding:20px 18px}
+}

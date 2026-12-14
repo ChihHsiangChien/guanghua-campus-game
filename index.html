@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>光華國中史萊姆大作戰｜校園立體檢視器</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><circle cx=%2250%22 cy=%2258%22 r=%2240%22 fill=%22%2322c55e%22/><circle cx=%2236%22 cy=%2250%22 r=%226%22 fill=%22%23111827%22/><circle cx=%2264%22 cy=%2250%22 r=%226%22 fill=%22%23111827%22/></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app"></div>
+<div id="loading">載入校園模型中…</div>
+
+<!-- 頂部模式列 -->
+<div id="bar">
+  <b>光華國中</b>
+  <button id="mGame" class="on">史萊姆大作戰</button>
+  <button id="mOrbit">環視模式</button>
+  <button id="mWalk">走入校園</button>
+  <button id="btnLabel" class="on">建築標籤</button>
+  <button id="btnMute">音效：開</button>
+  <button id="btnPause" style="display:none">暫停</button>
+  <span id="barHint">環視：拖曳旋轉、雙指/滾輪縮放｜走入：拖曳看方向、WASD/搖桿移動、Q/E升降</span>
+</div>
+
+<!-- 檢視模式 HUD -->
+<div id="hud" style="display:none">目前高度：<span id="hVal">—</span> 公尺<br>
+高度調整<br><input id="hSlider" type="range" min="1.6" max="300" step="0.1" value="30"><br>
+移動速度 <input id="spd" type="range" min="2" max="40" step="1" value="12" style="width:90px"></div>
+<div id="views" style="display:none"></div>
+<div id="info" style="display:none">點建築可看名稱。預設視點對應實際照片站位，請對照照片檢查。</div>
+
+<!-- 遊戲 HUD -->
+<div id="gameHud" style="display:none">
+  <div id="hpWrap"><div id="hpLabel">體力 <span id="hpNum">100</span></div>
+    <div id="hpBarBg"><div id="hpBar"></div></div></div>
+  <div id="scoreBox">分數 <b id="score">0</b><br>第 <b id="wave">1</b> 波｜剩餘 <b id="remain">0</b>｜擊破 <b id="kills">0</b></div>
+</div>
+<div id="crosshair" style="display:none"><span></span></div>
+<div id="hitmark" style="display:none">✕</div>
+<div id="waveBanner" style="display:none"></div>
+<div id="dmgFlash"></div>
+<div id="popups"></div>
+
+<!-- 觸控控制 -->
+<div id="joy" style="display:none"><div id="knob"></div></div>
+<button id="btnFire" style="display:none" aria-label="射擊">射擊</button>
+
+<!-- 開始畫面 -->
+<div id="startScreen" class="overlay">
+  <div class="panel">
+    <h1>光華國中<br>史萊姆大作戰</h1>
+    <p class="sub">史萊姆大軍入侵校園！拿起水槍，守住光華國中。</p>
+    <div class="howto">
+      <p><b>桌面：</b>滑鼠看方向（點擊鎖定）、WASD 移動、Shift 奔跑、按住滑鼠左鍵射擊、Esc 暫停</p>
+      <p><b>手機 / iPad：</b>左搖桿移動、右半屏拖曳看方向、長按右下「射擊」鈕連射</p>
+      <p><b>史萊姆：</b><span class="dot" style="background:#4ade80"></span>綠小快但脆弱
+        <span class="dot" style="background:#60a5fa"></span>藍中均衡
+        <span class="dot" style="background:#f87171"></span>紅大血厚分高
+        <span class="dot" style="background:#facc15"></span>金色稀有高分</p>
+      <p>一波比一波強，撐得越久分數越高。每波結束回復一點體力。別讓史萊姆撞到你！</p>
+    </div>
+    <button id="btnStart" class="bigBtn">開始遊戲</button>
+    <div class="rowBtns">
+      <button id="btnToOrbit">環視檢視校園</button>
+      <button id="btnToWalk">走入校園逛逛</button>
+    </div>
+  </div>
+</div>
+
+<!-- 暫停畫面 -->
+<div id="pauseScreen" class="overlay" style="display:none">
+  <div class="panel">
+    <h1>暫停</h1>
+    <p class="sub" id="pauseInfo"></p>
+    <button id="btnResume" class="bigBtn">繼續遊戲</button>
+    <div class="rowBtns">
+      <button id="btnRestart1">重新開始</button>
+      <button id="btnQuitToViewer">回檢視模式</button>
+    </div>
+  </div>
+</div>
+
+<!-- 結束畫面 -->
+<div id="overScreen" class="overlay" style="display:none">
+  <div class="panel">
+    <h1>校園失守了…</h1>
+    <p class="sub" id="overInfo"></p>
+    <button id="btnRestart2" class="bigBtn">再玩一次</button>
+    <div class="rowBtns">
+      <button id="btnOverToViewer">回檢視模式</button>
+    </div>
+  </div>
+</div>
+
+<script src="vendor/three.min.js"></script>
+<script src="vendor/OrbitControls.js"></script>
+<script src="vendor/GLTFLoader.js"></script>
+<script src="game.js"></script>
+</body>
+</html>
