@@ -7,6 +7,7 @@
 const $=id=>document.getElementById(id);
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const IS_TOUCH=window.matchMedia&&matchMedia('(pointer:coarse)').matches;
+if(IS_TOUCH)$('barHint').textContent='環視：單指拖曳旋轉傾斜、雙指捏合縮放／扭轉旋轉／拖曳平移｜走入：拖曳看方向、搖桿移動';
 
 /* ---------- Three 場景 ---------- */
 const renderer=new THREE.WebGLRenderer({antialias:true});
@@ -777,10 +778,18 @@ document.addEventListener('mousemove',e=>{
   yaw-=e.movementX*0.0022;
   pitch=clamp(pitch-e.movementY*0.0022,-1.35,1.35);
 });
-/* 環視 Google Earth 式操作: 左鍵拖曳平移地面、右鍵/中鍵拖曳旋轉+傾斜、
-   滾輪朝游標縮放、雙擊放大 (Shift 雙擊縮小)、雙指捏合縮放。僅 orbit/menu。 */
-let orbitDrag=null;const orbitPointers=new Map();let orbitPinchD=0;
+/* 環視操作: 桌面 Google Earth 式 (左鍵平移、右鍵/中鍵旋轉傾斜、滾輪縮放、雙擊放大);
+   觸控 (iPad/手機): 單指拖曳旋轉+傾斜、雙指捏合縮放+扭轉旋轉+拖曳平移。僅 orbit/menu。 */
+let orbitDrag=null;const orbitPointers=new Map();let orbitGesture=null;
+function orbitGestureState(){
+  const pts=[...orbitPointers.values()];
+  return{d:Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y),
+    a:Math.atan2(pts[1].y-pts[0].y,pts[1].x-pts[0].x),
+    cx:(pts[0].x+pts[1].x)/2,cy:(pts[0].y+pts[1].y)/2};
+}
 renderer.domElement.addEventListener('contextmenu',e=>e.preventDefault());
+/* iPad Safari 雙指手勢不要觸發頁面縮放 */
+document.addEventListener('gesturestart',e=>e.preventDefault(),{passive:false});
 renderer.domElement.addEventListener('wheel',e=>{
   if(mode!=='orbit'&&mode!=='menu')return;
   e.preventDefault();
@@ -794,14 +803,11 @@ renderer.domElement.addEventListener('dblclick',e=>{
 renderer.domElement.addEventListener('pointerdown',e=>{
   if(mode==='orbit'||mode==='menu'){
     unlockAudio();
-    orbitPointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
-    if(orbitPointers.size===2){
-      const pts=[...orbitPointers.values()];
-      orbitPinchD=Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y);
-      orbitDrag=null;
-    }else{
-      orbitDrag={id:e.pointerId,button:e.button,x:e.clientX,y:e.clientY,moved:0};
-    }
+    try{renderer.domElement.setPointerCapture(e.pointerId);}catch(_){}
+    orbitPointers.set(e.pointerId,{x:e.clientX,y:e.clientY,type:e.pointerType});
+    if(orbitPointers.size===2){orbitGesture=orbitGestureState();orbitDrag=null;}
+    else if(orbitPointers.size===1)
+      orbitDrag={id:e.pointerId,button:e.button,type:e.pointerType,x:e.clientX,y:e.clientY,moved:0};
     return;
   }
   unlockAudio();
@@ -813,21 +819,27 @@ renderer.domElement.addEventListener('pointerdown',e=>{
 });
 addEventListener('pointermove',e=>{
   if((mode==='orbit'||mode==='menu')&&orbitPointers.has(e.pointerId)){
-    orbitPointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
-    if(orbitPointers.size===2){
-      const pts=[...orbitPointers.values()];
-      const d=Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y);
-      if(orbitPinchD>0&&d>0)
-        orbitZoomAt((pts[0].x+pts[1].x)/2,(pts[0].y+pts[1].y)/2,orbitPinchD/d);
-      orbitPinchD=d;
+    const prev=orbitPointers.get(e.pointerId);
+    orbitPointers.set(e.pointerId,{x:e.clientX,y:e.clientY,type:prev.type});
+    if(orbitPointers.size>=2&&orbitGesture){
+      const g=orbitGestureState();
+      /* 雙指: 捏合縮放 + 扭轉旋轉 + 中點拖曳平移 */
+      let da=g.a-orbitGesture.a;
+      if(da>Math.PI)da-=2*Math.PI;else if(da<-Math.PI)da+=2*Math.PI;
+      orbit.azimuth+=da;
+      orbitApply();
+      if(orbitGesture.d>0&&g.d>0)orbitZoomAt(g.cx,g.cy,orbitGesture.d/g.d);
+      orbitPan(g.cx-orbitGesture.cx,g.cy-orbitGesture.cy);
+      orbitGesture=g;
       return;
     }
     if(orbitDrag&&e.pointerId===orbitDrag.id){
       const dx=e.clientX-orbitDrag.x,dy=e.clientY-orbitDrag.y;
       orbitDrag.moved+=Math.abs(dx)+Math.abs(dy);
-      if(orbitDrag.button===2||orbitDrag.button===1){
-        orbit.azimuth-=dx*0.005;
-        orbit.polar=clamp(orbit.polar-dy*0.005,0.05,1.52);
+      if(orbitDrag.type==='touch'||orbitDrag.type==='pen'||orbitDrag.button===2||orbitDrag.button===1){
+        /* 觸控單指 / 滑鼠右鍵中鍵: 旋轉 + 傾斜 */
+        orbit.azimuth-=dx*0.0055;
+        orbit.polar=clamp(orbit.polar-dy*0.0055,0.05,1.52);
         orbitApply();
       }else orbitPan(dx,dy);
       orbitDrag.x=e.clientX;orbitDrag.y=e.clientY;
@@ -842,22 +854,27 @@ addEventListener('pointermove',e=>{
   }
   lookDrag.x=e.clientX;lookDrag.y=e.clientY;
 });
+function orbitPointerEnd(e,isUp){
+  if(!orbitPointers.has(e.pointerId))return;
+  orbitPointers.delete(e.pointerId);
+  if(isUp&&orbitDrag&&e.pointerId===orbitDrag.id&&mode==='orbit'&&orbitDrag.moved<6)pick(e);
+  if(orbitPointers.size===1){
+    /* 雙指放開一指: 剩下那指無縫接手單指旋轉, 不跳動 */
+    const [id,pt]=[...orbitPointers.entries()][0];
+    orbitDrag={id,button:0,type:pt.type,x:pt.x,y:pt.y,moved:99};
+    orbitGesture=null;
+  }else if(orbitPointers.size===0){orbitDrag=null;orbitGesture=null;}
+  else orbitGesture=orbitGestureState();
+}
 addEventListener('pointerup',e=>{
-  if(orbitPointers.has(e.pointerId)){
-    orbitPointers.delete(e.pointerId);
-    if(orbitDrag&&e.pointerId===orbitDrag.id){
-      if(mode==='orbit'&&orbitDrag.button===0&&orbitDrag.moved<6)pick(e);
-      orbitDrag=null;
-    }
-    if(orbitPointers.size<2)orbitPinchD=0;
-  }
+  orbitPointerEnd(e,true);
   if(lookDrag&&e.pointerId===lookDrag.id){
     if((mode==='orbit'||mode==='walk')&&lookDrag.moved<6)pick(e);
     lookDrag=null;
   }
   if(e.pointerType==='mouse')firing=false;
 });
-addEventListener('pointercancel',e=>{lookDrag=null;firing=false;orbitPointers.delete(e.pointerId);orbitDrag=null;orbitPinchD=0;});
+addEventListener('pointercancel',e=>{lookDrag=null;firing=false;orbitPointerEnd(e,false);});
 /* 虛擬搖桿 */
 const joyEl=$('joy');let joyId=null;
 joyEl.addEventListener('pointerdown',e=>{
