@@ -627,10 +627,46 @@ function pick(e){
 }
 
 /* ---------- 模式切換 ---------- */
+/* 額外模式（explore/race/defense/cs.js）：enter(ctx)/exit/update(dt) 同 musou/fpv 介面 */
+const EXTRA_MODES={orient:()=>window.OrientMode,hide:()=>window.HideMode,
+  parkour:()=>window.ParkourMode,kart:()=>window.KartMode,
+  tower:()=>window.TowerMode,zombie:()=>window.ZombieMode,cs:()=>window.CsMode};
+function modeCtx(){return{scene:scene,camera:camera,renderer:renderer,
+  getSegments:()=>collSegments,setMode:setMode,
+  collideWorld:(pos,r)=>{const p={x:pos.x,y:-pos.z};collideCircle(p,r);pos.x=p.x;pos.z=-p.y;}};}
+/* 遊戲選單抽屜：頂部只留走入/環視/選單，全部模式收納於此 */
+function menuOpen(){return $('gameMenu').style.display!=='none';}
+function setMenu(open){
+  $('gameMenu').style.display=open?'block':'none';
+  $('menuScrim').style.display=open?'block':'none';
+  $('btnMenu').classList.toggle('on',open);
+  $('btnMenu').setAttribute('aria-expanded',open?'true':'false');
+  if(open)syncMenuCurrent();
+}
+function syncMenuCurrent(){
+  const cur=(mode==='menu'||mode==='paused'||mode==='over'||mode==='upgrade'||mode==='win')?'game':mode;
+  document.querySelectorAll('.menuCard').forEach(c=>
+    c.classList.toggle('current',c.dataset.mode===cur));
+}
+function gotoMode(m){
+  setMenu(false);
+  if(document.pointerLockElement)document.exitPointerLock();
+  if(m==='game'){
+    if(mode==='game')return;
+    if(runActive)setMode('paused');else{setView(VIEWS[2]);setMode('menu');}
+    return;
+  }
+  if(m==='orbit'||m==='walk'){if(mode==='game')pauseGame();setMode(m);return;}
+  setMode(m);
+}
 function setMode(m){
   const prev=mode;mode=m;resetInput();
+  if(window.ModeMusic)ModeMusic.setMode(m); // 每模式專屬背景音樂
   if(prev==='musou'&&m!=='musou'&&window.MusouMode)MusouMode.exit();
   if(prev==='fpv'&&m!=='fpv'&&window.FpvMode)FpvMode.exit();
+  if(EXTRA_MODES[prev]&&m!==prev){const M=EXTRA_MODES[prev]();if(M)M.exit();}
+  if(EXTRA_MODES[m]){const M=EXTRA_MODES[m]();
+    if(M){if(!campusGroup)$('loading').style.display='block';M.enter(modeCtx());}}
   if(!campusGroup&&typeof loadAll==='function')loadAll(); // 赤霞關/FPV 都用校園 GLB，未載入先觸發載入
   if(m==='musou'&&window.MusouMode){
     if(!campusGroup)$('loading').style.display='block';
@@ -663,11 +699,13 @@ function setMode(m){
   $('joy').style.display=(m==='walk'||(m==='game'&&IS_TOUCH))?'block':'none';
   $('btnFire').style.display=(m==='game'&&IS_TOUCH)?'block':'none';
   if(m!=='game'){$('btnInteract').style.display='none';$('toast').style.display='none';}
-  $('mGame').classList.toggle('on',m==='game'||m==='menu'||m==='paused'||m==='over'||m==='upgrade'||m==='win');
   $('mOrbit').classList.toggle('on',m==='orbit');
   $('mWalk').classList.toggle('on',m==='walk');
-  $('mMusou').classList.toggle('on',m==='musou');
-  $('mFpv').classList.toggle('on',m==='fpv');
+  syncMenuCurrent();
+  try{const h={walk:'#walk',orbit:'#orbit',game:'#game',menu:'#game',musou:'#musou',fpv:'#fpv',
+    orient:'#orient',hide:'#hide',parkour:'#parkour',kart:'#kart',tower:'#tower',
+    zombie:'#zombie',cs:'#cs'}[m];
+    if(h&&location.hash!==h&&!location.hash.includes('view='))history.replaceState(null,'',h);}catch(e){}
   $('btnStart').textContent=runActive?'繼續遊戲':'開始遊戲';
   if(m==='walk'&&prev!=='walk'){
     const d=controls.target.clone().sub(camera.position);
@@ -713,7 +751,8 @@ addEventListener('pointerdown',unlockAudio,{passive:true});
 addEventListener('keydown',e=>{
   unlockAudio();
   const k=e.key.toLowerCase();
-  if(k==='escape'){if(mode==='game'&&!document.pointerLockElement)pauseGame();return;}
+  if(k==='escape'){if(menuOpen()){setMenu(false);return;}
+    if(mode==='game'&&!document.pointerLockElement)pauseGame();return;}
   if(mode==='orbit'&&k==='home'){setView(VIEWS[VIEWS.length-1]);return;}
   if(mode==='orbit'&&['pageup','pagedown','home'].includes(k))e.preventDefault();
   keys[k]=true;
@@ -852,12 +891,13 @@ function clickSfx(){unlockAudio();sfx.click();}
 $('btnStart').onclick=()=>{clickSfx();if(runActive)resumeGame();else{startGame();lockPointer();}};
 $('btnToOrbit').onclick=()=>{clickSfx();setMode('orbit');};
 $('btnToWalk').onclick=()=>{clickSfx();setMode('walk');};
-$('mGame').onclick=()=>{clickSfx();if(mode==='game')return;
-  if(runActive)setMode('paused');else{setView(VIEWS[2]);setMode('menu');}};
-$('mOrbit').onclick=()=>{clickSfx();if(mode==='game')pauseGame();setMode('orbit');};
-$('mWalk').onclick=()=>{clickSfx();if(mode==='game')pauseGame();setMode('walk');};
-$('mMusou').onclick=()=>{clickSfx();if(document.pointerLockElement)document.exitPointerLock();setMode('musou');};
-$('mFpv').onclick=()=>{clickSfx();if(document.pointerLockElement)document.exitPointerLock();setMode('fpv');};
+$('mOrbit').onclick=()=>{clickSfx();gotoMode('orbit');};
+$('mWalk').onclick=()=>{clickSfx();gotoMode('walk');};
+$('btnMenu').onclick=()=>{clickSfx();setMenu(!menuOpen());};
+$('btnMenuClose').onclick=()=>{clickSfx();setMenu(false);};
+$('menuScrim').onclick=()=>setMenu(false);
+document.querySelectorAll('.menuCard').forEach(c=>{
+  c.onclick=()=>{clickSfx();gotoMode(c.dataset.mode);};});
 $('btnPause').onclick=()=>{clickSfx();pauseGame();};
 $('btnResume').onclick=()=>{clickSfx();resumeGame();};
 $('btnPauseOrbit').onclick=()=>{clickSfx();setMode('orbit');};
@@ -871,6 +911,7 @@ $('btnOverToViewer').onclick=()=>{clickSfx();clearSlimes();setMode('orbit');};
 $('btnLabel').onclick=e=>{showLabels=!showLabels;e.target.classList.toggle('on',showLabels);};
 $('btnMute').onclick=e=>{unlockAudio();muted=!muted;
   if(masterGain)masterGain.gain.value=muted?0:0.5;
+  if(window.ModeMusic)ModeMusic.setMuted(muted);
   e.target.textContent=muted?'音樂/音效：關':'音樂/音效：開';};
 $('hSlider').addEventListener('input',e=>{
   const v=parseFloat(e.target.value);
@@ -894,12 +935,14 @@ function placeWalkAtGate(){
 }
 function onModelLoaded(gltf){
   campusGroup=gltf.scene;scene.add(gltf.scene);
-  if(mode==='musou'){campusGroup.visible=true;$('loading').style.display='none';collectLabelOccluders(gltf.scene);return;}
+  if(mode==='musou'||EXTRA_MODES[mode]){campusGroup.visible=true;$('loading').style.display='none';collectLabelOccluders(gltf.scene);return;}
   collectLabelOccluders(gltf.scene);
   $('loading').style.display='none';
   if(mode==='fpv')return; // 已先進穿越機模式：GLB 載入後自動顯示，不覆蓋 fpv
   const hv=parseInt((location.hash.match(/view=(\d+)/)||[])[1]);
-  if(location.hash.includes('musou')){setMode('musou');}
+  const extraHash=Object.keys(EXTRA_MODES).find(k=>location.hash==='#'+k);
+  if(extraHash){setMode(extraHash);}
+  else if(location.hash.includes('musou')){setMode('musou');}
   else if(location.hash.includes('fpv')||new URLSearchParams(location.search).get('fpv-auto')==='1'){setMode('fpv');}
   else if(location.hash.includes('game')){startGame();}
   else if(location.hash.includes('orbit')||!isNaN(hv)){
@@ -970,6 +1013,7 @@ function animate(){
   else if(mode==='game')updateGame(dt);
   else if(mode==='musou'&&window.MusouMode)MusouMode.update(dt);
   else if(mode==='fpv'&&window.FpvMode)FpvMode.update(dt);
+  else if(EXTRA_MODES[mode]){const M=EXTRA_MODES[mode]();if(M)M.update(dt);}
   updateParticles(dt);updateTracers(dt);
   $('hVal').textContent=camera.position.y.toFixed(1);
   const labelsOn=showLabels&&(mode==='orbit'||mode==='walk');
@@ -999,6 +1043,8 @@ function animate(){
 animate();
 if(location.hash.includes('fpv')||new URLSearchParams(location.search).get('fpv-auto')==='1')setMode('fpv'); // 先進 FPV，GLB 載入後自動顯示
 else if(location.hash.includes('musou')||new URLSearchParams(location.search).get('auto')==='1')setMode('musou');
+else{const eh=Object.keys(EXTRA_MODES).find(k=>location.hash==='#'+k);
+  if(eh)setMode(eh);} // 額外模式 hash 直達，GLB 載入後自動顯示
 addEventListener('resize',()=>{
   camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();
   renderer.setSize(innerWidth,innerHeight);
@@ -1385,7 +1431,7 @@ function scheduleMusic(){
     music.step++;music.nextTime+=spb;
   }
 }
-function startMusic(){
+function startMusic(){return; // 已改由 music.js ModeMusic 統一管理各模式音樂
   if(!audioCtx||music.timer)return;
   music.nextTime=audioCtx.currentTime+0.06;music.step=0;
   music.timer=setInterval(scheduleMusic,90);

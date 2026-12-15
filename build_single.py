@@ -38,6 +38,8 @@ def main() -> int:
     game_js = (HERE / "game.js").read_text(encoding="utf-8")
     musou_js = (HERE / "musou.js").read_text(encoding="utf-8")
     fpv_js = (HERE / "fpv.js").read_text(encoding="utf-8")
+    extra_js = {name: (HERE / name).read_text(encoding="utf-8")
+                for name in ("explore.js", "race.js", "defense.js", "cs.js", "music.js")}
     vendor = {name: (HERE / "vendor" / name).read_text(encoding="utf-8")
               for name in ("three.min.js", "OrbitControls.js", "GLTFLoader.js")}
 
@@ -77,6 +79,9 @@ def main() -> int:
          f"<script>{inline_js(musou_js)}</script>"),
         ('<script src="fpv.js"></script>',
          f"<script>{inline_js(fpv_js)}</script>"),
+        *[(f'<script src="{name}"></script>',
+           f"<script>{inline_js(code)}</script>")
+          for name, code in extra_js.items()],
         ('<script src="game.js"></script>',
          inject + f"\n<script>{inline_js(game_js)}</script>"),
     ]

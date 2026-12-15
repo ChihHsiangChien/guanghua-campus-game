@@ -11,19 +11,48 @@
 <div id="app"></div>
 <div id="loading">載入校園模型中…</div>
 
-<!-- 頂部模式列 -->
+<!-- 頂部列：只留走入/環視/遊戲選單/標籤/靜音，全部模式收進遊戲選單抽屜 -->
 <div id="bar">
   <b>光華國中</b>
-  <button id="mGame">史萊姆大作戰</button>
-  <button id="mOrbit">環視模式</button>
   <button id="mWalk" class="on">走入校園</button>
-  <button id="mMusou">赤霞關・呂布無雙</button>
-  <button id="mFpv">穿越機</button>
+  <button id="mOrbit">環視模式</button>
+  <button id="btnMenu" aria-haspopup="true" aria-expanded="false">遊戲選單 ▾</button>
   <button id="btnLabel" class="on">建築標籤</button>
   <button id="btnMute">音樂/音效：開</button>
   <button id="btnPause" style="display:none">暫停（Esc）</button>
   <span id="barHint">環視：左鍵拖曳平移、右鍵拖曳旋轉傾斜、滾輪朝游標縮放、雙擊放大｜WASD/方向鍵平移、Q/E旋轉、R/F傾斜、+/-縮放、Home回預設｜走入：拖曳看方向、WASD移動、Q/E升降</span>
 </div>
+
+<!-- 遊戲選單抽屜 -->
+<div id="menuScrim" style="display:none"></div>
+<nav id="gameMenu" style="display:none" aria-label="遊戲選單">
+  <div class="menuHead"><b>選擇模式</b><button id="btnMenuClose" aria-label="關閉選單">✕</button></div>
+  <div class="menuGroup">檢視校園</div>
+  <div class="menuCards">
+    <button class="menuCard" data-mode="walk"><b>走入校園</b><span>第一人稱逛校園、調高度對照照片</span></button>
+    <button class="menuCard" data-mode="orbit"><b>環視模式</b><span>Google Earth 式俯瞰、預設視點</span></button>
+  </div>
+  <div class="menuGroup">冒險戰鬥</div>
+  <div class="menuCards">
+    <button class="menuCard" data-mode="game"><b>史萊姆大作戰</b><span>接任務開寶箱、闖三關打史萊姆王</span></button>
+    <button class="menuCard" data-mode="musou"><b>赤霞關・呂布無雙</b><span>操場迎戰百名士兵、炎爆清場</span></button>
+    <button class="menuCard" data-mode="cs"><b>校園特勤</b><span>戰術射擊：買槍、掩護、回合殲滅或守點</span></button>
+    <button class="menuCard" data-mode="tower"><b>塔防守校門</b><span>三座校門來襲、放塔守住忠孝樓</span></button>
+    <button class="menuCard" data-mode="zombie"><b>夜晚殭屍生存</b><span>手電筒夜戰、撐到天亮</span></button>
+  </div>
+  <div class="menuGroup">飛行競速</div>
+  <div class="menuCards">
+    <button class="menuCard" data-mode="fpv"><b>穿越機</b><span>光圈任務、自由飛行、投彈炸建築</span></button>
+    <button class="menuCard" data-mode="parkour"><b>屋頂跑酷</b><span>折版屋頂到綜合大樓、跳躍計時</span></button>
+    <button class="menuCard" data-mode="kart"><b>操場卡丁車</b><span>跑道競速、甩尾道具、AI 對手</span></button>
+  </div>
+  <div class="menuGroup">探索休閒</div>
+  <div class="menuCards">
+    <button class="menuCard" data-mode="orient"><b>校園定向越野</b><span>線索打卡各棟、答生物題解鎖</span></button>
+    <button class="menuCard" data-mode="hide"><b>躲貓貓鬼抓人</b><span>限時找齊躲起來的同學、冷熱提示</span></button>
+  </div>
+  <div class="menuFoot">目前模式會亮起標示；按 Esc 或點外面關閉選單</div>
+</nav>
 
 <!-- 檢視模式 HUD -->
 <div id="hud" style="display:none">目前高度：<span id="hVal">—</span> 公尺<br>
@@ -131,6 +160,11 @@
 <script src="vendor/GLTFLoader.js"></script>
 <script src="musou.js"></script>
 <script src="fpv.js"></script>
+<script src="explore.js"></script>
+<script src="race.js"></script>
+<script src="defense.js"></script>
+<script src="cs.js"></script>
+<script src="music.js"></script>
 <script src="game.js"></script>
 </body>
 </html>
