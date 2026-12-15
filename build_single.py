@@ -39,7 +39,7 @@ def main() -> int:
     musou_js = (HERE / "musou.js").read_text(encoding="utf-8")
     fpv_js = (HERE / "fpv.js").read_text(encoding="utf-8")
     extra_js = {name: (HERE / name).read_text(encoding="utf-8")
-                for name in ("explore.js", "race.js", "defense.js", "cs.js", "music.js")}
+                for name in ("explore.js", "race.js", "defense.js", "cs.js", "stars.js", "music.js")}
     vendor = {name: (HERE / "vendor" / name).read_text(encoding="utf-8")
               for name in ("three.min.js", "OrbitControls.js", "GLTFLoader.js")}
 

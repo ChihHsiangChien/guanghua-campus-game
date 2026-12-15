@@ -74,7 +74,8 @@
     zombie: 'zombie',
     kart: 'kart',
     hide: 'hide',
-    cs: 'cs'
+    cs: 'cs',
+    stars: 'stars'
   };
 
   function ensureContext() {
@@ -673,6 +674,22 @@
           piano(out, sparse[bar], t, 1.4, 0.07);
         }
         if (bar === 3 && inBar === 14) piano(out, 62, t, 1.2, 0.06);
+      }
+    },
+    /* stars: calm night sky. Slow piano arpeggio over soft pads,
+       sparse high sparkle notes like twinkling stars. */
+    stars: {
+      bpm: 56,
+      stepsPerBeat: 2,
+      pattern: function (s, t, out) {
+        var chords = [[48,55,64],[45,52,60],[41,48,57],[43,50,59]];
+        var bar = Math.floor(s / 8) % 4;
+        var inBar = s % 8;
+        if (inBar === 0) pad(out, chords[bar], t, 7.5, 0.028, 900);
+        var arp = [72, 76, 79, 76, 74, 79, 81, 79];
+        if (inBar % 2 === 0) piano(out, arp[inBar] + (bar === 1 ? -3 : bar === 2 ? -5 : 0), t, 2.2, 0.045);
+        if (s % 16 === 11) piano(out, 88, t, 1.6, 0.03);
+        if (s % 32 === 23) piano(out, 91, t, 1.8, 0.026);
       }
     }
   };

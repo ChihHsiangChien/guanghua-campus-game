@@ -89,9 +89,9 @@ let collSegs=[],collSrcRef=null;             // 由 ctx.getSegments() 取得的�
 const pos=B2T(SPAWN.x,SPAWN.y,SPAWN.z);      // three 座標
 const vel=new THREE.Vector3();
 let yaw=0,pitch=0,roll=0,yawVel=0;           // yaw=0 朝北（Blender +y / three -z），與 game.js walk 相同慣例
-let gear=1,thirdPerson=false,mission=true,playMode='mission',auto=false,paused=false,finished=false; // playMode: mission|free|bomb
+let gear=1,thirdPerson=false,mission=true,playMode='mission',auto=false,paused=false,finished=false; // playMode: mission|free|supply（舊名 bomb 相容）
 let cpIndex=0,missionTime=0,timerOn=false,collisions=0,durability=100,battery=100;
-let shake=0,hitCooldown=0,crashTimer=0,warnTimer=0,finishTimer=0,laps=0,elapsed=0;
+let shake=0,hitCooldown=0,crashTimer=0,warnTimer=0,finishTimer=0,laps=0,elapsed=0; // shake 僅供撞擊回饋
 let best=null;try{best=JSON.parse(localStorage.getItem('guanghuaFpvBest')||'null');}catch(e){}
 const keys={};
 const joyL={x:0,y:0},joyR={x:0,y:0};        // 觸控雙搖桿：左=前後/偏航，右=平移/升降
@@ -136,78 +136,57 @@ const AudioSys={ctx:null,gain:null,osc:null,osc2:null,noiseGain:null,soundOn:tru
     g.gain.setValueAtTime(0.25,t);g.gain.exponentialRampToValueAtTime(0.001,t+0.2);
     o.connect(g);g.connect(this.ctx.destination);o.start(t);o.stop(t+0.22);
   },
-  explosion(dist,scale){
-    if(!this.ctx||!soundOnExplosion())return;
+  /* 送達慶典音：啵聲＋上行琶音（big 時多兩音） */
+  pop(dist,vol){
+    if(!this.ctx||!this.soundOn)return;
     try{
-    dist=(dist===undefined?20:dist);scale=(scale===undefined?1:scale);
-    const att=clamp(30/(dist+9),0.12,1)*scale;                 // 距離衰減
-    const t=this.ctx.currentTime+Math.min(dist/600,0.22);      // 聲音傳播延遲（上限 0.22s 保打擊感）
-    const sr=this.ctx.sampleRate;
-    const noiseBuf=(dur,decay)=>{const len=Math.floor(sr*dur),buf=this.ctx.createBuffer(1,len,sr);
-      const d=buf.getChannelData(0);let last=0;
-      for(let i=0;i<len;i++){const w=Math.random()*2-1;last=(last+0.06*w)/1.06;
-        d[i]=(w*0.65+last*2.2)*Math.exp(-i/len*decay);}return buf;};
-    // 1) 低頻轟鳴：sine 120→28Hz 大音量衰減
-    const o=this.ctx.createOscillator(),og=this.ctx.createGain();o.type='sine';
-    o.frequency.setValueAtTime(120,t);o.frequency.exponentialRampToValueAtTime(28,t+1.5);
-    og.gain.setValueAtTime(1.15*att,t);og.gain.exponentialRampToValueAtTime(0.001,t+1.7);
-    o.connect(og);og.connect(this.ctx.destination);o.start(t);o.stop(t+1.75);
-    // 2) 噪音爆破：寬頻噪音低通掃頻
-    const src=this.ctx.createBufferSource();src.buffer=noiseBuf(1.6,3.0);
-    const f=this.ctx.createBiquadFilter();f.type='lowpass';
-    f.frequency.setValueAtTime(3400,t);f.frequency.exponentialRampToValueAtTime(48,t+1.45);
-    const g=this.ctx.createGain();g.gain.setValueAtTime(1.0*att,t);
-    g.gain.exponentialRampToValueAtTime(0.001,t+1.6);
-    src.connect(f);f.connect(g);g.connect(this.ctx.destination);src.start(t);
-    // 3) 碎裂聲：高頻短噪音串（玻璃/混凝土崩裂）
-    const nCrack=Math.round(16*scale)+6;
-    for(let i=0;i<nCrack;i++){
-      const ct=t+0.03+Math.random()*0.75;
-      const cs=this.ctx.createBufferSource();cs.buffer=noiseBuf(0.07,5);
-      const cf=this.ctx.createBiquadFilter();cf.type='highpass';cf.frequency.value=1800+Math.random()*2600;
-      const cg=this.ctx.createGain();const cv=(0.05+Math.random()*0.16)*att;
-      cg.gain.setValueAtTime(cv,ct);cg.gain.exponentialRampToValueAtTime(0.001,ct+0.08);
-      cs.connect(cf);cf.connect(cg);cg.connect(this.ctx.destination);cs.start(ct);
-    }
-    // 4) 餘震隆隆：低通棕噪音長尾
-    const rs=this.ctx.createBufferSource();rs.buffer=noiseBuf(3.0,1.7);
-    const rf=this.ctx.createBiquadFilter();rf.type='lowpass';rf.frequency.value=95;
-    const rg=this.ctx.createGain();rg.gain.setValueAtTime(0.55*att,t+0.08);
-    rg.gain.exponentialRampToValueAtTime(0.001,t+3.0);
-    rs.connect(rf);rf.connect(rg);rg.connect(this.ctx.destination);rs.start(t+0.05);
+      const att=clamp(36/((dist===undefined?20:dist)+12),0.15,1)*(vol===undefined?1:vol);
+      const t=this.ctx.currentTime,o=this.ctx.createOscillator(),g=this.ctx.createGain();
+      o.type='sine';
+      o.frequency.setValueAtTime(540,t);
+      o.frequency.exponentialRampToValueAtTime(175,t+0.13);
+      g.gain.setValueAtTime(0.34*att,t);
+      g.gain.exponentialRampToValueAtTime(0.001,t+0.16);
+      o.connect(g);g.connect(this.ctx.destination);o.start(t);o.stop(t+0.18);
     }catch(e){}
   },
-  /* 下落呼嘯：哨音頻率隨下落速度下滑、音量隨速度與接近程度上升 */
-  whistleStart(b){
-    if(!this.ctx||!this.soundOn||b.whistle)return;
+  celebrate(dist,big){
+    if(!this.ctx||!this.soundOn)return;
+    this.pop(dist,1);
     try{
-      const o=this.ctx.createOscillator();o.type='sine';o.frequency.value=2300;
-      const o2=this.ctx.createOscillator();o2.type='triangle';o2.frequency.value=3460;
-      const g=this.ctx.createGain();g.gain.value=0;
-      const g2=this.ctx.createGain();g2.gain.value=0.35;
-      o.connect(g);o2.connect(g2);g2.connect(g);g.connect(this.ctx.destination);
-      o.start();o2.start();b.whistle={osc:o,osc2:o2,gain:g};
+      const att=clamp(36/((dist===undefined?20:dist)+12),0.15,1);
+      const t=this.ctx.currentTime+0.05;
+      const notes=big?[523.25,659.25,783.99,1046.5,1318.5,1568]:[523.25,659.25,783.99,1046.5];
+      notes.forEach((f,i)=>{
+        const o=this.ctx.createOscillator(),g=this.ctx.createGain();
+        o.type='triangle';o.frequency.value=f;
+        const st=t+i*0.09;
+        g.gain.setValueAtTime(0.0001,st);
+        g.gain.exponentialRampToValueAtTime(0.16*att,st+0.02);
+        g.gain.exponentialRampToValueAtTime(0.001,st+0.55);
+        o.connect(g);g.connect(this.ctx.destination);o.start(st);o.stop(st+0.6);
+      });
     }catch(e){}
   },
-  whistleUpdate(b,dist){
-    if(!b.whistle||!this.ctx)return;
-    const t=this.ctx.currentTime,sp=b.vel.length();
-    const f=clamp(2450-sp*58,420,2450);                        // 越快音越低（下滑哨音）
-    b.whistle.osc.frequency.setTargetAtTime(f,t,0.03);
-    b.whistle.osc2.frequency.setTargetAtTime(f*1.5,t,0.03);
-    const vol=this.soundOn?clamp(sp/26,0,1)*clamp(34/(dist+10),0.1,0.85)*0.16:0;
-    b.whistle.gain.gain.setTargetAtTime(vol,t,0.04);
-  },
-  whistleStop(b){
-    if(!b.whistle||!this.ctx){b.whistle=null;return;}
-    try{const t=this.ctx.currentTime,w=b.whistle;
-      w.gain.gain.cancelScheduledValues(t);
-      w.gain.gain.setValueAtTime(w.gain.gain.value,t);
-      w.gain.gain.exponentialRampToValueAtTime(0.001,t+0.06);
-      w.osc.stop(t+0.09);w.osc2.stop(t+0.09);
+  /* 下落風鈴：補給箱緩降時偶爾輕響五聲音階，音量隨距離衰減 */
+  fallChimeStart(b){b.chimeOn=true;b.nextNote=0;},
+  fallChimeUpdate(b,dist){
+    if(!b.chimeOn||!this.ctx||!this.soundOn)return;
+    if(elapsed<b.nextNote)return;
+    b.nextNote=elapsed+0.34+Math.random()*0.3;
+    try{
+      const notes=[1318.5,1568,1760,2093,2349.3];
+      const f=notes[Math.floor(Math.random()*notes.length)];
+      const att=clamp(30/(dist+12),0.08,0.8);
+      const t=this.ctx.currentTime,o=this.ctx.createOscillator(),g=this.ctx.createGain();
+      o.type='sine';o.frequency.value=f;
+      g.gain.setValueAtTime(0.0001,t);
+      g.gain.exponentialRampToValueAtTime(0.055*att,t+0.015);
+      g.gain.exponentialRampToValueAtTime(0.001,t+0.7);
+      o.connect(g);g.connect(this.ctx.destination);o.start(t);o.stop(t+0.75);
     }catch(e){}
-    b.whistle=null;
   },
+  fallChimeStop(b){b.chimeOn=false;},
   chime(){
     if(!this.ctx||!this.soundOn)return;
     const t=this.ctx.currentTime;
@@ -220,7 +199,6 @@ const AudioSys={ctx:null,gain:null,osc:null,osc2:null,noiseGain:null,soundOn:tru
     });
   }
 };
-function soundOnExplosion(){return AudioSys.soundOn;}
 function enableSound(){if(AudioSys.init()&&AudioSys.ctx.state==='suspended')AudioSys.ctx.resume();}
 
 /* ---------- 3D：穿越機模型與光圈 ---------- */
@@ -317,31 +295,29 @@ function refreshRings(){
 }
 
 
-/* ---------- 投彈玩法：炸彈/爆炸/建築破損倒塌（可重置） ----------
-   建築以 GLB mesh 名稱前綴辨識（如 志學樓_*、綜合大樓2014_*）；破損以
-   碎塊飛散＋焦痕＋局部 mesh 隱藏＋整棟傾倒下沉呈現，不改模型檔案，
-   修復/離開模式時依儲存的原始 transform/visible 完全還原。 */
-const BOMB_TARGETS=[
-  {name:'志學樓',prefix:['志學樓'],cx:104,cy:-40,h:14,r:30,poly:[[72,-70],[120,-14],[136,-20],[88,-78]]},
-  {name:'綜合大樓',prefix:['綜合大樓2014'],cx:34,cy:6,h:27,r:24,poly:[[5,0],[27,-23],[62,12],[41,32]]},
-  {name:'忠孝樓',prefix:['忠孝樓','忠孝穿堂'],cx:-4,cy:4,h:11,r:24,poly:[[-42,-20],[8,-28],[10,16],[-30,18]]},
-  {name:'體育館',prefix:['體育館'],cx:-59,cy:72,h:12,r:24,poly:[[-78,54],[-38,54],[-38,92],[-78,92]]},
-  {name:'悅學樓',prefix:['悅學樓'],cx:-107,cy:15,h:17,r:24,poly:[[-128,-6],[-88,-6],[-88,36],[-128,36]]},
-  {name:'信義樓',prefix:['信義樓'],cx:-16,cy:64,h:10,r:20,poly:[[-36,48],[16,48],[16,82],[-36,82]]},
-  {name:'仁愛樓',prefix:['仁愛樓'],cx:-44,cy:47,h:11,r:20,poly:[[-68,30],[-26,30],[-26,64],[-68,64]]},
-  {name:'和平樓',prefix:['和平樓'],cx:-82,cy:20,h:12,r:26,poly:[[-102,-28],[-44,-28],[-44,38],[-102,38]]},
-  {name:'專科教室大樓',prefix:['專科教室大樓'],cx:-92,cy:48,h:11,r:18,poly:[[-110,40],[-74,40],[-74,62],[-110,62]]},
-  {name:'圖書館大樓',prefix:['圖書館大樓'],cx:-23,cy:54,h:11,r:16,poly:[[-33,44],[-12,44],[-12,64],[-33,64]]}
+/* ---------- 空中補給投放玩法：補給箱（降落傘＋彩帶）送達屋頂/操場 ----------
+   依序把補給箱送到指定建築屋頂（每棟送達 3 箱），操場目標區也可送達得分。
+   建築全程保持完整：不隱藏、不移動任何校園 mesh，命中只有彩帶/氣球/花瓣慶典。
+   舊參數 ?fpv-bomb=1 與舊 API 名稱保留相容別名，行為一律是補給投放。 */
+const SUPPLY_TARGETS=[ // cx/cy/h/r 為 Blender 座標與屋頂高度，poly 為屋頂範圍
+  {name:'志學樓',cx:104,cy:-40,h:14,r:30,poly:[[72,-70],[120,-14],[136,-20],[88,-78]]},
+  {name:'綜合大樓',cx:34,cy:6,h:27,r:24,poly:[[5,0],[27,-23],[62,12],[41,32]]},
+  {name:'忠孝樓',cx:-4,cy:4,h:11,r:24,poly:[[-42,-20],[8,-28],[10,16],[-30,18]]},
+  {name:'體育館',cx:-59,cy:72,h:12,r:24,poly:[[-78,54],[-38,54],[-38,92],[-78,92]]},
+  {name:'悅學樓',cx:-107,cy:15,h:17,r:24,poly:[[-128,-6],[-88,-6],[-88,36],[-128,36]]},
+  {name:'信義樓',cx:-16,cy:64,h:10,r:20,poly:[[-36,48],[16,48],[16,82],[-36,82]]},
+  {name:'仁愛樓',cx:-44,cy:47,h:11,r:20,poly:[[-68,30],[-26,30],[-26,64],[-68,64]]},
+  {name:'和平樓',cx:-82,cy:20,h:12,r:26,poly:[[-102,-28],[-44,-28],[-44,38],[-102,38]]},
+  {name:'專科教室大樓',cx:-92,cy:48,h:11,r:18,poly:[[-110,40],[-74,40],[-74,62],[-110,62]]},
+  {name:'圖書館大樓',cx:-23,cy:54,h:11,r:16,poly:[[-33,44],[-12,44],[-12,64],[-33,64]]}
 ];
-const BOMB_SEQ=[0,1,2,3,4]; // 投彈任務依序目標：志學→綜合→忠孝→體育館→悅學
-let bombAmmo=12,bombCd=0,bombRegen=0,bombScore=0,bombSeqIdx=0,bombDone=false;
-let bombs=[],bombFx=null,predictMarker=null,targetMarker=null;
-/* 打擊感狀態：慢動作（timeScale）、地面震動、FOV 衝擊、連擊、延遲連鎖爆炸、煙塵柱 */
-let timeScale=1,slowmoT=0,groundShake=0,shakePhase=0,fovKick=0,flashDom=0;
+const SUPPLY_SEQ=[0,1,2,3,4]; // 任務依序目標：志學→綜合→忠孝→體育館→悅學
+const SUPPLY_NEED=3;          // 每棟送達 3 箱
+const PLAYGROUND={name:'操場目標區',cx:59,cy:-23,r:10}; // 操場獎勵送達區（不計任務進度）
+let supplyAmmo=12,supplyCd=0,supplyRegen=0,supplyScore=0,supplySeqIdx=0,supplyDone=false;
+let crates=[],supplyFx=null,predictMarker=null,targetMarker=null,playgroundMarker=null;
 let comboCount=0,comboTimer=0;
-const chainQueue=[];      // {t:延遲秒, p:Vector3, scale}
-const smokeEmitters=[];   // {p:Vector3, t:剩餘秒, dur, acc, strength}
-BOMB_TARGETS.forEach(t=>{t.hp=3;t.maxHp=3;t.destroyed=false;t.collapseT=0;t.meshes=null;t.area=0;t.hitPoints=[];
+SUPPLY_TARGETS.forEach(t=>{t.delivered=0;t.area=0;
   for(let i=0;i<t.poly.length;i++){const a=t.poly[i],b=t.poly[(i+1)%t.poly.length];t.area+=a[0]*b[1]-b[0]*a[1];}
   t.area=Math.abs(t.area/2);});
 function pointInPoly(x,y,poly){
@@ -352,102 +328,34 @@ function pointInPoly(x,y,poly){
   }
   return inside;
 }
-function surfaceHeightAt(bx,by){
+function roofTargetAt(bx,by){
   let best=null;
-  for(const t of BOMB_TARGETS){
-    if(t.destroyed)continue;
+  for(const t of SUPPLY_TARGETS){
     if(pointInPoly(bx,by,t.poly)&&(!best||t.area<best.area))best=t;
   }
-  return best?best.h:0.3;
+  return best;
 }
-function collectBuildingMeshes(t){
-  if(t.meshes&&t.meshes.length)return t.meshes;
-  t.meshes=[];
-  if(!scene)return t.meshes;
-  scene.traverse(o=>{
-    if(!o.isMesh||!o.name)return;
-    if(!t.prefix.some(pre=>o.name.indexOf(pre)===0))return;
-    let a=o,inFpv=false;
-    while(a){if(a===group){inFpv=true;break;}a=a.parent;}
-    if(inFpv)return;
-    const box=new THREE.Box3().setFromObject(o);
-    const size=box.getSize(new THREE.Vector3());
-    t.meshes.push({o:o,pos:o.position.clone(),quat:o.quaternion.clone(),
-      scale:o.scale.clone(),visible:o.visible,vol:Math.max(0.001,size.x*size.y*size.z),
-      center:box.getCenter(new THREE.Vector3()),
-      maxDim:Math.max(size.x,size.y,size.z)});
-  });
-  t.meshes.sort((a,b)=>a.vol-b.vol); // 小物件（窗/冷氣/欄杆）先破損消失
-  return t.meshes;
+function surfaceHeightAt(bx,by){
+  const t=roofTargetAt(bx,by);
+  return t?t.h:0.3;
 }
-function applyBuildingDamageVisual(t){
-  const meshes=collectBuildingMeshes(t);
-  const stage=t.destroyed?1:(t.maxHp-t.hp)/t.maxHp; // 0..1
-  const hideFrac=t.destroyed?0.55:stage*0.45;
-  meshes.forEach((m,i)=>{
-    let vis=m.visible&&(i>=meshes.length*hideFrac);
-    // 命中處大洞：命中點附近的中小型 mesh（牆板/窗/冷氣）直接消失，挖出破口
-    if(vis&&m.maxDim<9&&t.hitPoints.length){
-      const holeR=t.destroyed?11:6+stage*6;
-      for(const hp of t.hitPoints){
-        if(m.center.distanceTo(hp)<holeR){vis=false;break;}
-      }
-    }
-    m.o.visible=vis;
-  });
-}
-/* 分段倒塌曲線：第一段緩傾（結構撐住）→ 短暫停滯 → 第二段主傾倒下沉 → 第三段落定微彈 */
-function collapseStageK(k){
-  const ss=(a,b,x)=>{const u=clamp((x-a)/(b-a),0,1);return u*u*(3-2*u);};
-  let v=0.16*ss(0,0.28,k)          // 第一段：緩慢傾斜 16%
-       +0.10*ss(0.28,0.42,k)       // 停滯段：只再沉 10%（撐不住的前兆）
-       +0.74*ss(0.42,0.82,k);      // 第二段：主倒塌
-  if(k>0.82)v+=Math.sin((k-0.82)/0.18*Math.PI)*0.018*(1-k); // 落定回彈
-  return Math.min(1.02,v);
-}
-function applyCollapse(t){
-  const meshes=collectBuildingMeshes(t);
-  const k=collapseStageK(t.collapseT);
-  if(k<=0)return;
-  const center=B2T(t.cx,t.cy,0);
-  const sink=t.h*0.62*k*k,tilt=0.23*k;
-  const axis=new THREE.Vector3(0.7,0,0.7).normalize();
-  const q=new THREE.Quaternion().setFromAxisAngle(axis,tilt);
-  for(const m of meshes){
-    if(!m.o.visible)continue;
-    const off=m.pos.clone().sub(center).applyQuaternion(q);
-    m.o.position.copy(center).add(off);
-    m.o.position.y=m.pos.y-sink+(off.y-(m.pos.y-center.y));
-    m.o.position.x+=k*k*3.2;m.o.position.z+=k*k*2.4;   // 朝傾倒方向滑移
-    m.o.quaternion.copy(q).multiply(m.quat);
+/* 建築保持完整：以下兩個舊函式保留為 no-op，確保任何舊呼叫都不會改動建築 */
+function applyBuildingDamageVisual(t){}
+function applyCollapse(t){}
+function resetSupply(){
+  for(const t of SUPPLY_TARGETS)t.delivered=0;
+  for(const b of crates){
+    b.active=false;b.state='idle';b.mesh.visible=false;AudioSys.fallChimeStop(b);
   }
-}
-function repairBuildings(){
-  for(const t of BOMB_TARGETS){
-    t.hp=t.maxHp;t.destroyed=false;t.collapseT=0;t.hitPoints.length=0;
-    if(t.meshes)for(const m of t.meshes){
-      m.o.position.copy(m.pos);m.o.quaternion.copy(m.quat);
-      m.o.scale.copy(m.scale);m.o.visible=m.visible;
-    }
-  }
-  if(bombFx){
-    bombFx.scorches.forEach(sc=>{sc.mesh.visible=false;sc.life=0;});
-    bombFx.cracks.forEach(c=>{c.mesh.visible=false;c.life=0;});
-    bombFx.holes.forEach(h=>{h.mesh.visible=false;h.life=0;});
-    bombFx.rings.forEach(r=>{r.t=9;r.mesh.visible=false;});
-    bombFx.shells.forEach(s=>{s.t=9;s.mesh.visible=false;});
-    bombFx.flash.visible=false;bombFx.flashT=9;
-    bombFx.lights.forEach(l=>{l.intensity=0;});
-    const P=bombFx.particles,S=bombFx.smoke;
+  if(supplyFx){
+    supplyFx.rings.forEach(r=>{r.t=9;r.mesh.visible=false;});
+    supplyFx.balloons.forEach(bl=>{bl.life=0;bl.mesh.visible=false;});
+    const P=supplyFx.petals;
     for(let i=0;i<P.n;i++){P.life[i]=0;P.pos[i*3+1]=-60;}
-    for(let i=0;i<S.n;i++){S.life[i]=0;S.pos[i*3+1]=-60;}
-    bombFx.debris.items.forEach(it=>{it.life=0;it.pos.y=-60;});
   }
-  chainQueue.length=0;smokeEmitters.length=0;
-  comboCount=0;comboTimer=0;slowmoT=0;timeScale=1;groundShake=0;fovKick=0;flashDom=0;
-  if(ui.fpvFlash)ui.fpvFlash.style.opacity='0';
+  comboCount=0;comboTimer=0;
   if(ui.fpvScorePops)ui.fpvScorePops.innerHTML='';
-  bombScore=0;bombSeqIdx=0;bombDone=false;bombAmmo=12;bombCd=0;
+  supplyScore=0;supplySeqIdx=0;supplyDone=false;supplyAmmo=12;supplyCd=0;supplyRegen=0;
   refreshTargetMarker();updateHUD();
 }
 function radialTex(stops){
@@ -457,40 +365,92 @@ function radialTex(stops){
   c.fillStyle=gr;c.fillRect(0,0,128,128);
   return new THREE.CanvasTexture(cv);
 }
-function buildBombing(){
+function heartTex(){
+  const cv=document.createElement('canvas');cv.width=cv.height=128;
+  const c=cv.getContext('2d');
+  c.fillStyle='#fff7e6';c.fillRect(0,0,128,128);
+  c.fillStyle='#f43f5e';c.beginPath();
+  c.moveTo(64,104);
+  c.bezierCurveTo(18,72,26,30,50,30);
+  c.bezierCurveTo(60,30,64,38,64,44);
+  c.bezierCurveTo(64,38,68,30,78,30);
+  c.bezierCurveTo(102,30,110,72,64,104);
+  c.fill();
+  return new THREE.CanvasTexture(cv);
+}
+function makeLabelSprite(text){
+  const cv=document.createElement('canvas');cv.width=320;cv.height=96;
+  const c=cv.getContext('2d');
+  c.fillStyle='rgba(6,78,59,0.78)';
+  c.beginPath();
+  if(c.roundRect)c.roundRect(6,14,308,68,34);else c.rect(6,14,308,68);
+  c.fill();
+  c.fillStyle='#ecfdf5';c.font='bold 40px sans-serif';
+  c.textAlign='center';c.textBaseline='middle';
+  c.fillText(text,160,50);
+  const sp=new THREE.Sprite(new THREE.SpriteMaterial(
+    {map:new THREE.CanvasTexture(cv),transparent:true,depthWrite:false}));
+  sp.scale.set(8,2.4,1);
+  return sp;
+}
+const FEST_COLORS=[0xf472b6,0xfbbf24,0x34d399,0x38bdf8,0xa78bfa,0xfb7185,0xfde68a];
+function buildSupply(){
   const g=new THREE.Group();group.add(g);
-  // 炸彈池（放大 2.2 倍：深色彈體＋紅色彈頭/尾翼＋白環＋紅色閃爍燈＋光暈）
-  bombs=[];
-  const bombMat=new THREE.MeshStandardMaterial({color:0x1c2129,roughness:0.35,metalness:0.65});
-  const tipMat=new THREE.MeshStandardMaterial({color:0xe0112e,roughness:0.45,emissive:0x550008});
-  const stripeMat=new THREE.MeshBasicMaterial({color:0xf8fafc});
-  const glowTex=radialTex([[0,'rgba(255,90,60,0.95)'],[0.4,'rgba(255,40,30,0.45)'],[1,'rgba(255,0,0,0)']]);
+  // 補給箱池：箱體＋愛心標誌＋束帶＋降落傘＋傘繩＋彩帶
+  crates=[];
+  const boxMat=new THREE.MeshStandardMaterial({color:0xf3e5c3,roughness:0.75});
+  const strapMat=new THREE.MeshStandardMaterial({color:0x0d9488,roughness:0.6});
+  const canopyMat=new THREE.MeshStandardMaterial({color:0xfb7185,roughness:0.65,
+    side:THREE.DoubleSide});
+  const canopyCapMat=new THREE.MeshStandardMaterial({color:0xfff7e6,roughness:0.65,
+    side:THREE.DoubleSide});
+  const heartMat=new THREE.MeshBasicMaterial({map:heartTex()});
+  const ribbonMats=FEST_COLORS.slice(0,3).map(col=>
+    new THREE.MeshBasicMaterial({color:col,side:THREE.DoubleSide}));
+  const lineMat=new THREE.LineBasicMaterial({color:0x475569,transparent:true,opacity:0.85});
   for(let i=0;i<12;i++){
     const b=new THREE.Group();
-    const body=new THREE.Mesh(new THREE.SphereGeometry(0.34,16,12),bombMat);
-    body.scale.set(1,1.9,1);b.add(body);
-    const stripe=new THREE.Mesh(new THREE.TorusGeometry(0.345,0.05,8,20),stripeMat);
-    stripe.rotation.x=Math.PI/2;stripe.position.y=0.12;b.add(stripe);
-    const tip=new THREE.Mesh(new THREE.ConeGeometry(0.26,0.62,12),tipMat);
-    tip.rotation.x=Math.PI;tip.position.y=-0.82;b.add(tip);
-    for(let f=0;f<4;f++){
-      const fin=new THREE.Mesh(new THREE.BoxGeometry(0.06,0.58,0.52),tipMat);
-      fin.position.y=0.68;fin.rotation.y=f*Math.PI/2;
-      fin.position.x=Math.sin(f*Math.PI/2)*0.27;fin.position.z=Math.cos(f*Math.PI/2)*0.27;
-      b.add(fin);
-    }
-    const lamp=new THREE.Mesh(new THREE.SphereGeometry(0.11,10,8),
-      new THREE.MeshBasicMaterial({color:0xff2233}));
-    lamp.position.y=0.98;b.add(lamp);
-    const glow=new THREE.Sprite(new THREE.SpriteMaterial({map:glowTex,transparent:true,
-      opacity:0.9,depthWrite:false,blending:THREE.AdditiveBlending}));
-    glow.scale.set(1.7,1.7,1);glow.position.y=0.4;b.add(glow);
+    const box=new THREE.Mesh(new THREE.BoxGeometry(0.92,0.72,0.92),boxMat);b.add(box);
+    const strap1=new THREE.Mesh(new THREE.BoxGeometry(0.97,0.77,0.2),strapMat);b.add(strap1);
+    const strap2=new THREE.Mesh(new THREE.BoxGeometry(0.2,0.77,0.97),strapMat);b.add(strap2);
+    [0.465,-0.465].forEach((z,fi)=>{
+      const heart=new THREE.Mesh(new THREE.PlaneGeometry(0.6,0.6),heartMat);
+      heart.position.z=z;if(fi)heart.rotation.y=Math.PI;b.add(heart);
+    });
+    const canopy=new THREE.Group();canopy.position.y=1.32;b.add(canopy);
+    const dome=new THREE.Mesh(
+      new THREE.SphereGeometry(1.15,20,10,0,Math.PI*2,0,Math.PI/2),canopyMat);
+    dome.scale.y=0.55;canopy.add(dome);
+    const cap=new THREE.Mesh(
+      new THREE.SphereGeometry(0.52,16,8,0,Math.PI*2,0,Math.PI/2),canopyCapMat);
+    cap.scale.y=0.55;cap.position.y=0.34;canopy.add(cap);
+    const beacon=new THREE.Mesh(new THREE.SphereGeometry(0.11,10,8),
+      new THREE.MeshBasicMaterial({color:0xfbbf24}));
+    beacon.position.y=0.72;canopy.add(beacon);
+    const linePts=[];
+    [[0.78,0.78],[-0.78,0.78],[0.78,-0.78],[-0.78,-0.78]].forEach(cn=>{
+      linePts.push(cn[0],1.32,cn[1],cn[0]*0.45,0.38,cn[1]*0.45);
+    });
+    const lineGeo=new THREE.BufferGeometry();
+    lineGeo.setAttribute('position',
+      new THREE.BufferAttribute(new Float32Array(linePts),3));
+    b.add(new THREE.LineSegments(lineGeo,lineMat));
+    const ribbons=[];
+    ribbonMats.forEach((m,ri)=>{
+      const geo=new THREE.PlaneGeometry(0.15,0.9);geo.translate(0,-0.45,0);
+      const rb=new THREE.Mesh(geo,m);
+      rb.position.set((ri-1)*0.34,-0.36,0.3);
+      b.add(rb);ribbons.push(rb);
+    });
     b.visible=false;g.add(b);
-    bombs.push({mesh:b,pos:new THREE.Vector3(),vel:new THREE.Vector3(),active:false,
-      lamp:lamp,glow:glow,spin:0,whistle:null,trailAcc:0});
+    crates.push({mesh:b,pos:new THREE.Vector3(),vel:new THREE.Vector3(),
+      active:false,state:'idle',age:0,landT:0,phase:i*1.37,canopy:canopy,
+      ribbons:ribbons,beacon:beacon,trailAcc:0,chimeOn:false,nextNote:0});
   }
-  const softTex=radialTex([[0,'rgba(255,255,255,1)'],[0.55,'rgba(255,255,255,0.5)'],[1,'rgba(255,255,255,0)']]);
-  const mkPoints=(n,size,blending,opacity)=>{
+  // 花瓣/彩紙粒子池（柔和圓點，緩慢飄落）
+  const softTex=radialTex([[0,'rgba(255,255,255,1)'],[0.55,'rgba(255,255,255,0.55)'],
+    [1,'rgba(255,255,255,0)']]);
+  const mkPoints=(n,size,opacity)=>{
     const geo=new THREE.BufferGeometry();
     const posA=new Float32Array(n*3),colA=new Float32Array(n*3);
     for(let i=0;i<n;i++)posA[i*3+1]=-60;
@@ -498,83 +458,43 @@ function buildBombing(){
     geo.setAttribute('color',new THREE.BufferAttribute(colA,3));
     const pts=new THREE.Points(geo,new THREE.PointsMaterial({size:size,
       map:softTex,vertexColors:true,transparent:true,opacity:opacity,
-      depthWrite:false,blending:blending}));
+      depthWrite:false}));
     pts.frustumCulled=false;g.add(pts);
     return {n:n,pos:posA,col:colA,vel:new Float32Array(n*3),
       life:new Float32Array(n),grav:new Float32Array(n),head:0,geo:geo};
   };
-  // 火光粒子池（加色混合）＋煙塵粒子池（正常混合，灰黑煙柱/揚塵/煙尾）
-  const particles=mkPoints(2600,1.35,THREE.AdditiveBlending,0.95);
-  const smoke=mkPoints(1100,3.6,THREE.NormalBlending,0.4);
-  // 碎塊池（磚/混凝土，InstancedMesh 旋轉落地）— 數量/大小/飛距大幅增加
-  const DN=720;
-  const debris=new THREE.InstancedMesh(new THREE.BoxGeometry(0.62,0.44,0.52),
-    new THREE.MeshStandardMaterial({roughness:0.95,flatShading:true}),DN);
-  debris.instanceMatrix.setUsage(THREE.DynamicDrawUsage);debris.frustumCulled=false;
-  const dc=new THREE.Color();
-  const palette=[0x9a8d80,0xb0563a,0x6e625a,0xc9bda9,0x7a4a38,0x8a8f96,0x3a332e,0xd8cfc0];
-  for(let i=0;i<DN;i++){dc.setHex(palette[i%palette.length]);debris.setColorAt(i,dc);}
-  if(debris.instanceColor)debris.instanceColor.needsUpdate=true;
-  g.add(debris);
-  // 衝擊波地面環＋球殼衝擊波＋焦痕＋裂紋＋破口焦黑貼片＋閃光＋火光點光源池
-  const rings=[],shells=[],scorches=[],cracks=[],holes=[];
-  for(let i=0;i<12;i++){
-    const m=new THREE.Mesh(new THREE.RingGeometry(0.78,1,48),
-      new THREE.MeshBasicMaterial({color:0xffc46b,transparent:true,opacity:0,
-        side:THREE.DoubleSide,depthWrite:false,blending:THREE.AdditiveBlending}));
-    m.rotation.x=-Math.PI/2;m.visible=false;g.add(m);rings.push({mesh:m,t:9,dur:0.85,maxR:26});
+  const petals=mkPoints(1800,0.85,0.95);
+  // 氣球池（送達時升起，輕晃淡出）
+  const balloons=[];
+  for(let i=0;i<42;i++){
+    const col=FEST_COLORS[i%FEST_COLORS.length];
+    const bg=new THREE.Group();
+    const mat=new THREE.MeshStandardMaterial({color:col,roughness:0.35,
+      transparent:true,opacity:0.95});
+    const body=new THREE.Mesh(new THREE.SphereGeometry(0.55,16,12),mat);
+    body.scale.y=1.22;bg.add(body);
+    const knot=new THREE.Mesh(new THREE.ConeGeometry(0.12,0.2,8),mat);
+    knot.rotation.x=Math.PI;knot.position.y=-0.72;bg.add(knot);
+    const sGeo=new THREE.BufferGeometry().setFromPoints(
+      [new THREE.Vector3(0,-0.8,0),new THREE.Vector3(0.1,-1.7,0)]);
+    bg.add(new THREE.Line(sGeo,lineMat));
+    bg.visible=false;g.add(bg);
+    balloons.push({mesh:bg,mat:mat,vel:new THREE.Vector3(),life:0,dur:1,phase:i*0.83});
   }
-  for(let i=0;i<6;i++){
-    const m=new THREE.Mesh(new THREE.SphereGeometry(1,24,16),
-      new THREE.MeshBasicMaterial({color:0xffd9a0,transparent:true,opacity:0,
-        side:THREE.DoubleSide,depthWrite:false,blending:THREE.AdditiveBlending}));
-    m.visible=false;g.add(m);shells.push({mesh:m,t:9,dur:0.55,maxR:17});
+  // 慶典擴散環（屋頂/地面柔和光圈）
+  const rings=[];
+  for(let i=0;i<10;i++){
+    const m=new THREE.Mesh(new THREE.RingGeometry(0.86,1,48),
+      new THREE.MeshBasicMaterial({color:0x34d399,transparent:true,opacity:0,
+        side:THREE.DoubleSide,depthWrite:false}));
+    m.rotation.x=-Math.PI/2;m.visible=false;g.add(m);
+    rings.push({mesh:m,t:9,dur:1.15,maxR:14});
   }
-  for(let i=0;i<48;i++){
-    const m=new THREE.Mesh(new THREE.CircleGeometry(1,26),
-      new THREE.MeshBasicMaterial({color:0x100906,transparent:true,opacity:0,depthWrite:false}));
-    m.rotation.x=-Math.PI/2;m.visible=false;m.renderOrder=2;g.add(m);scorches.push({mesh:m,life:0});
-  }
-  // 裂紋：放射狀鋸齒線條（焦黑裂縫自命中點擴散）
-  for(let i=0;i<28;i++){
-    const pts=[];
-    for(let s=0;s<9;s++){
-      const a=s/9*Math.PI*2+Math.random()*0.4;
-      let px=0,pz=0;
-      for(let seg=0;seg<4;seg++){
-        const nx=px+Math.cos(a+(Math.random()-0.5)*0.55)*(0.22+Math.random()*0.14);
-        const nz=pz+Math.sin(a+(Math.random()-0.5)*0.55)*(0.22+Math.random()*0.14);
-        pts.push(px,0,pz,nx,0,nz);px=nx;pz=nz;
-      }
-    }
-    const geo=new THREE.BufferGeometry();
-    geo.setAttribute('position',new THREE.BufferAttribute(new Float32Array(pts),3));
-    const m=new THREE.LineSegments(geo,new THREE.LineBasicMaterial({color:0x0a0605,
-      transparent:true,opacity:0,depthWrite:false}));
-    m.visible=false;m.renderOrder=3;g.add(m);cracks.push({mesh:m,life:0});
-  }
-  // 破口焦黑貼片：深色放射貼圖 sprite，貼在命中處形成大洞/焦黑擴散
-  const holeTex=radialTex([[0,'rgba(5,3,2,0.98)'],[0.45,'rgba(12,7,4,0.92)'],
-    [0.72,'rgba(30,16,8,0.55)'],[1,'rgba(40,20,10,0)']]);
-  for(let i=0;i<28;i++){
-    const m=new THREE.Sprite(new THREE.SpriteMaterial({map:holeTex,transparent:true,
-      opacity:0,depthWrite:false}));
-    m.visible=false;m.renderOrder=4;g.add(m);holes.push({mesh:m,life:0,grow:0,maxS:10});
-  }
-  const flash=new THREE.Sprite(new THREE.SpriteMaterial({map:softTex,color:0xffbe78,transparent:true,
-    opacity:0,depthWrite:false,blending:THREE.AdditiveBlending}));
-  flash.visible=false;g.add(flash);
-  const lights=[];
-  for(let i=0;i<3;i++){const l=new THREE.PointLight(0xff8a3a,0,85,1.5);g.add(l);lights.push(l);}
-  bombFx={group:g,particles:particles,smoke:smoke,
-    debris:{mesh:debris,n:DN,items:Array.from({length:DN},()=>({pos:new THREE.Vector3(0,-60,0),
-      vel:new THREE.Vector3(),rot:new THREE.Euler(),rv:new THREE.Vector3(),life:0,scale:1})),head:0},
-    rings:rings,shells:shells,scorches:scorches,cracks:cracks,holes:holes,
-    flash:flash,flashT:9,light:lights[0],lights:lights,lightHead:0,lightT:9};
-  // 落點預測標記（脈動大圈＋擴散圈＋十字＋光柱）
+  supplyFx={group:g,petals:petals,balloons:balloons,rings:rings,balloonHead:0};
+  // 落點預測標記（綠色：脈動大圈＋擴散圈＋十字＋光柱）
   predictMarker=new THREE.Group();
   const pm=new THREE.Mesh(new THREE.RingGeometry(2.15,2.85,40),
-    new THREE.MeshBasicMaterial({color:0xff2233,transparent:true,opacity:0.95,
+    new THREE.MeshBasicMaterial({color:0x22c55e,transparent:true,opacity:0.95,
       side:THREE.DoubleSide,depthWrite:false,depthTest:false}));
   pm.renderOrder=99;pm.rotation.x=-Math.PI/2;predictMarker.add(pm);
   const pm2=new THREE.Mesh(new THREE.RingGeometry(0.4,0.68,20),
@@ -582,112 +502,149 @@ function buildBombing(){
       side:THREE.DoubleSide,depthWrite:false,depthTest:false}));
   pm2.renderOrder=99;pm2.rotation.x=-Math.PI/2;predictMarker.add(pm2);
   const pmExpand=new THREE.Mesh(new THREE.RingGeometry(0.92,1,40),
-    new THREE.MeshBasicMaterial({color:0xff5566,transparent:true,opacity:0.8,
+    new THREE.MeshBasicMaterial({color:0x86efac,transparent:true,opacity:0.8,
       side:THREE.DoubleSide,depthWrite:false,depthTest:false}));
   pmExpand.renderOrder=99;pmExpand.rotation.x=-Math.PI/2;predictMarker.add(pmExpand);
-  const crossMat=new THREE.MeshBasicMaterial({color:0xff2233,transparent:true,opacity:0.9,
+  const crossMat=new THREE.MeshBasicMaterial({color:0x22c55e,transparent:true,opacity:0.9,
     depthWrite:false,depthTest:false,side:THREE.DoubleSide});
   [[5.6,0.28],[0.28,5.6]].forEach(sz=>{
     const bar=new THREE.Mesh(new THREE.PlaneGeometry(sz[0],sz[1]),crossMat);
     bar.renderOrder=99;bar.rotation.x=-Math.PI/2;predictMarker.add(bar);
   });
   const pbeam=new THREE.Mesh(new THREE.CylinderGeometry(0.32,0.32,26,10,1,true),
-    new THREE.MeshBasicMaterial({color:0xff3344,transparent:true,opacity:0.28,
+    new THREE.MeshBasicMaterial({color:0x4ade80,transparent:true,opacity:0.25,
       side:THREE.DoubleSide,depthWrite:false,depthTest:false}));
   pbeam.renderOrder=98;pbeam.position.y=13;predictMarker.add(pbeam);
   predictMarker.userData={expand:pmExpand,main:pm,beam:pbeam};
   predictMarker.visible=false;g.add(predictMarker);
-  // 目標建築標記（光柱＋名牌）
+  // 目標建築標記（綠色光柱＋屋頂金圈）
   targetMarker=new THREE.Group();
   const beam=new THREE.Mesh(new THREE.CylinderGeometry(0.8,0.8,70,14,1,true),
-    new THREE.MeshBasicMaterial({color:0xff3344,transparent:true,opacity:0.12,
+    new THREE.MeshBasicMaterial({color:0x34d399,transparent:true,opacity:0.1,
       side:THREE.DoubleSide,depthWrite:false}));
   beam.position.y=35;targetMarker.add(beam);
   const tring=new THREE.Mesh(new THREE.RingGeometry(6,7,40),
-    new THREE.MeshBasicMaterial({color:0xff3344,transparent:true,opacity:0.8,
+    new THREE.MeshBasicMaterial({color:0xffc845,transparent:true,opacity:0.85,
       side:THREE.DoubleSide,depthWrite:false}));
-  tring.rotation.x=-Math.PI/2;tring.position.y=0.4;targetMarker.add(tring);
+  tring.rotation.x=-Math.PI/2;targetMarker.add(tring);
+  targetMarker.userData={ring:tring};
   targetMarker.visible=false;g.add(targetMarker);
+  // 操場目標區標記（地面綠圈＋名牌）
+  playgroundMarker=new THREE.Group();
+  playgroundMarker.position.copy(B2T(PLAYGROUND.cx,PLAYGROUND.cy,0));
+  const pgRing=new THREE.Mesh(new THREE.RingGeometry(PLAYGROUND.r-0.9,PLAYGROUND.r,48),
+    new THREE.MeshBasicMaterial({color:0x22c55e,transparent:true,opacity:0.8,
+      side:THREE.DoubleSide,depthWrite:false}));
+  pgRing.rotation.x=-Math.PI/2;pgRing.position.y=0.45;playgroundMarker.add(pgRing);
+  const pgInner=new THREE.Mesh(new THREE.RingGeometry(2.1,2.6,32),
+    new THREE.MeshBasicMaterial({color:0xa7f3d0,transparent:true,opacity:0.8,
+      side:THREE.DoubleSide,depthWrite:false}));
+  pgInner.rotation.x=-Math.PI/2;pgInner.position.y=0.45;playgroundMarker.add(pgInner);
+  const pgLabel=makeLabelSprite('操場補給區');
+  pgLabel.position.y=3.2;playgroundMarker.add(pgLabel);
+  playgroundMarker.visible=false;g.add(playgroundMarker);
   refreshTargetMarker();
 }
 function refreshTargetMarker(){
+  const inSupply=playMode==='supply';
+  if(playgroundMarker)playgroundMarker.visible=inSupply;
   if(!targetMarker)return;
-  const show=playMode==='bomb'&&!bombDone&&bombSeqIdx<BOMB_SEQ.length;
+  const show=inSupply&&!supplyDone&&supplySeqIdx<SUPPLY_SEQ.length;
   targetMarker.visible=!!show;
   if(show){
-    const t=BOMB_TARGETS[BOMB_SEQ[bombSeqIdx]];
+    const t=SUPPLY_TARGETS[SUPPLY_SEQ[supplySeqIdx]];
     targetMarker.position.copy(B2T(t.cx,t.cy,0));
+    targetMarker.userData.ring.position.y=t.h+0.45;
   }
 }
+/* 補給箱緩降物理（預測與實際共用同一模型）：傘在約 0.5 秒內張開，
+   水平速度被阻力收掉，垂直終端速度約 4.3 m/s，輕柔落下。 */
+function supplyVelStep(v,age,dt){
+  const o=clamp(age/0.5,0,1),open=o*o*(3-2*o);
+  v.y-=lerp(13,2.0,open)*dt;
+  const dragH=Math.exp(-lerp(0.04,1.05,open)*dt);
+  v.x*=dragH;v.z*=dragH;
+  const term=lerp(-15,-4.3,open);
+  if(v.y<term)v.y=term;
+  return age+dt;
+}
+function crateHitsSurface(p){
+  const bx=p.x,by=-p.z;
+  if(p.y<=surfaceHeightAt(bx,by)+0.45)return true;
+  if(p.y>28)return false; // 高於所有屋頂，不必查牆段
+  for(const s of collSegs){
+    if(p.y>=s.h+0.15)continue;
+    if(bx<s.minx||bx>s.maxx||by<s.miny||by>s.maxy)continue;
+    const dx=s.x2-s.x1,dy=s.y2-s.y1,len2=dx*dx+dy*dy;
+    let tt=len2?((bx-s.x1)*dx+(by-s.y1)*dy)/len2:0;tt=clamp(tt,0,1);
+    if(Math.hypot(bx-(s.x1+dx*tt),by-(s.y1+dy*tt))<0.5)return true;
+  }
+  return false;
+}
 function predictLanding(){
-  // 拋物線預測：繼承穿越機速度＋重力，碰到建築頂/地面/牆段為落點
-  const p=pos.clone();p.y-=0.4;
-  const v=vel.clone();v.y-=1.2;
-  const dt=0.06;
-  for(let i=0;i<110;i++){
-    v.y-=22*dt;p.addScaledVector(v,dt);
-    const bx=p.x,by=-p.z;
-    if(p.y<=surfaceHeightAt(bx,by)+0.15)return p;
-    for(const s of collSegs){
-      if(p.y>=s.h+0.15)continue;
-      if(bx<s.minx||bx>s.maxx||by<s.miny||by>s.maxy)continue;
-      const dx=s.x2-s.x1,dy=s.y2-s.y1,len2=dx*dx+dy*dy;
-      let tt=len2?((bx-s.x1)*dx+(by-s.y1)*dy)/len2:0;tt=clamp(tt,0,1);
-      if(Math.hypot(bx-(s.x1+dx*tt),by-(s.y1+dy*tt))<0.45)return p;
-    }
+  // 落點預測：繼承穿越機速度＋降落傘緩降，碰到屋頂/地面/牆段為落點
+  const p=pos.clone();p.y-=0.45;
+  forwardVec(_fwd);
+  const v=vel.clone().addScaledVector(_fwd,1.0);v.y-=0.6;
+  let age=0;const dt=0.05;
+  for(let i=0;i<420;i++){
+    age=supplyVelStep(v,age,dt);
+    p.addScaledVector(v,dt);
+    if(crateHitsSurface(p))return p;
   }
   return p;
 }
-function dropBomb(){
-  if(playMode!=='bomb'||paused||crashTimer>0)return false;
-  if(bombCd>0||bombAmmo<=0){
-    if(bombAmmo<=0)showWarn('炸彈用完！補給中…（每 4 秒補 1 顆）',1.4);
+function dropSupply(){
+  if(playMode!=='supply'||paused||crashTimer>0)return false;
+  if(supplyCd>0||supplyAmmo<=0){
+    if(supplyAmmo<=0)showWarn('補給箱用完！補充中…（每 4 秒補 1 箱）',1.4);
     return false;
   }
-  const b=bombs.find(v=>!v.active);if(!b)return false;
-  bombAmmo--;bombCd=0.7;
-  b.active=true;b.mesh.visible=true;b.spin=0;b.trailAcc=0;
+  const b=crates.find(v=>!v.active);if(!b)return false;
+  supplyAmmo--;supplyCd=0.7;
+  b.active=true;b.state='falling';b.age=0;b.landT=0;b.trailAcc=0;
+  b.mesh.visible=true;b.mesh.scale.setScalar(1);
+  b.canopy.scale.set(0.3,0.3,0.3);
   b.pos.copy(pos);b.pos.y-=0.45;
   forwardVec(_fwd);
-  b.vel.copy(vel).addScaledVector(_fwd,1.5);b.vel.y-=1.2;
+  b.vel.copy(vel).addScaledVector(_fwd,1.0);b.vel.y-=0.6;
   b.mesh.position.copy(b.pos);
-  AudioSys.thud();AudioSys.whistleStart(b);
+  AudioSys.pop(pos.distanceTo(b.pos),0.55);
+  AudioSys.fallChimeStart(b);
   updateHUD();
   return true;
 }
-function spawnInto(P,x,y,z,count,speed,up,life,c1,c2,grav,spread){
-  spread=(spread===undefined?0.8:spread);
+const _festCol=new THREE.Color();
+function spawnPetals(x,y,z,count,speed,up,life,grav){
+  const P=supplyFx.petals;
   for(let k=0;k<count;k++){
     const i=P.head;P.head=(P.head+1)%P.n;
     const a=Math.random()*Math.PI*2,sp=speed*(0.25+Math.random()*0.85);
-    P.pos[i*3]=x+(Math.random()-0.5)*spread;P.pos[i*3+1]=y+(Math.random()-0.5)*spread;P.pos[i*3+2]=z+(Math.random()-0.5)*spread;
-    P.vel[i*3]=Math.cos(a)*sp;P.vel[i*3+1]=up*(0.3+Math.random()*0.95);P.vel[i*3+2]=Math.sin(a)*sp;
-    P.life[i]=life*(0.55+Math.random()*0.8);P.grav[i]=grav;
-    const m=Math.random();
-    P.col[i*3]=lerp(c1[0],c2[0],m);P.col[i*3+1]=lerp(c1[1],c2[1],m);P.col[i*3+2]=lerp(c1[2],c2[2],m);
+    P.pos[i*3]=x+(Math.random()-0.5)*1.6;
+    P.pos[i*3+1]=y+(Math.random()-0.5)*1.2;
+    P.pos[i*3+2]=z+(Math.random()-0.5)*1.6;
+    P.vel[i*3]=Math.cos(a)*sp;
+    P.vel[i*3+1]=up*(0.35+Math.random()*0.95);
+    P.vel[i*3+2]=Math.sin(a)*sp;
+    P.life[i]=life*(0.6+Math.random()*0.8);P.grav[i]=grav;
+    _festCol.setHex(FEST_COLORS[Math.floor(Math.random()*FEST_COLORS.length)]);
+    P.col[i*3]=_festCol.r;P.col[i*3+1]=_festCol.g;P.col[i*3+2]=_festCol.b;
   }
 }
-function spawnBombParticles(x,y,z,count,speed,up,life,c1,c2,grav){
-  spawnInto(bombFx.particles,x,y,z,count,speed,up,life,c1,c2,grav);
-}
-function spawnSmoke(x,y,z,count,speed,up,life,dark){
-  const c1=dark?[0.16,0.14,0.13]:[0.52,0.48,0.44];
-  const c2=dark?[0.05,0.045,0.04]:[0.3,0.27,0.24];
-  spawnInto(bombFx.smoke,x,y,z,count,speed,up,life,c1,c2,-1.15,2.2);
-}
-function spawnDebris(x,y,z,count,power){
-  const D=bombFx.debris;
+function spawnBalloons(x,y,z,count){
   for(let k=0;k<count;k++){
-    const it=D.items[D.head];D.head=(D.head+1)%D.n;
-    const a=Math.random()*Math.PI*2,sp=power*(0.3+Math.random()*1.05);
-    it.pos.set(x+(Math.random()-0.5)*3.4,y+Math.random()*2.2,z+(Math.random()-0.5)*3.4);
-    it.vel.set(Math.cos(a)*sp,6+Math.random()*13,Math.sin(a)*sp);
-    it.rot.set(Math.random()*3,Math.random()*3,Math.random()*3);
-    it.rv.set((Math.random()-0.5)*13,(Math.random()-0.5)*13,(Math.random()-0.5)*13);
-    it.life=4+Math.random()*3;it.scale=0.6+Math.random()*2.6;
+    const bl=supplyFx.balloons[supplyFx.balloonHead%supplyFx.balloons.length];
+    supplyFx.balloonHead++;
+    const a=Math.random()*Math.PI*2,rr=1+Math.random()*4.5;
+    bl.mesh.position.set(x+Math.cos(a)*rr,y+0.8+Math.random()*1.5,z+Math.sin(a)*rr);
+    bl.mesh.scale.setScalar(0.6);
+    bl.mesh.visible=true;
+    bl.vel.set((Math.random()-0.5)*1.2,2.6+Math.random()*1.9,(Math.random()-0.5)*1.2);
+    bl.dur=3.6+Math.random()*1.6;bl.life=bl.dur;
+    bl.mat.opacity=0.95;
   }
 }
-/* 命中計分跳字（DOM 浮字放大彈跳） */
+/* 送達計分跳字（DOM 浮字放大彈跳） */
 function scorePopup(text,cls){
   if(!ui.fpvScorePops)return;
   const el=document.createElement('div');
@@ -699,194 +656,167 @@ function scorePopup(text,cls){
   setTimeout(()=>{if(el.parentNode)el.parentNode.removeChild(el);},1500);
 }
 function comboMult(){return 1+Math.min(Math.max(comboCount-1,0),4)*0.5;}
-/* 爆炸視覺共用（主爆炸與連鎖小爆炸）：閃光/火球/煙塵/衝擊波/焦痕/裂紋/破口/碎塊/光源 */
-function explosionVisual(p,scale,hitBuilding){
-  const distCam=pos.distanceTo(p);
-  bombFx.flash.position.copy(p);bombFx.flash.visible=true;bombFx.flashT=0;
-  bombFx.flash.scale.set(6*scale,6*scale,1);bombFx.flash.material.opacity=0.72;
-  const li=bombFx.lights[bombFx.lightHead%bombFx.lights.length];bombFx.lightHead++;
-  li.position.copy(p);li.position.y+=2.5;li.intensity=4.2*scale;
-  bombFx.light=li;bombFx.lightT=0;
-  spawnBombParticles(p.x,p.y,p.z,Math.round(420*scale),17*scale,14,1.35,[1,0.8,0.28],[0.95,0.3,0.04],8);
-  spawnBombParticles(p.x,p.y+0.6,p.z,Math.round(180*scale),9,9,2.2,[1,0.55,0.12],[0.6,0.12,0.02],3);
-  spawnSmoke(p.x,p.y+0.8,p.z,Math.round(150*scale),8*scale,7,3.4,true);
-  spawnSmoke(p.x,Math.max(1,p.y),p.z,Math.round(90*scale),13*scale,2.2,3.0,false);
-  const ring=bombFx.rings.find(r=>r.t>=r.dur)||bombFx.rings[0];
-  ring.t=0;ring.maxR=27*scale;ring.dur=0.85;ring.mesh.visible=true;
-  ring.mesh.position.set(p.x,Math.max(0.45,p.y+0.3),p.z);
-  const ring2=bombFx.rings.find(r=>r.t>=r.dur);
-  if(ring2){ring2.t=-0.14;ring2.maxR=19*scale;ring2.dur=0.95;ring2.mesh.visible=true;
-    ring2.mesh.position.set(p.x,Math.max(0.5,p.y+0.45),p.z);}
-  const shell=bombFx.shells.find(s=>s.t>=s.dur)||bombFx.shells[0];
-  shell.t=0;shell.maxR=18*scale;shell.mesh.visible=true;shell.mesh.position.copy(p);
-  const scorch=bombFx.scorches.find(v=>v.life<=0)||bombFx.scorches[0];
-  scorch.mesh.position.set(p.x,Math.max(0.42,p.y+0.1),p.z);
-  const ss=9.5*scale;scorch.mesh.scale.set(ss,ss,ss);scorch.mesh.visible=true;
-  scorch.life=999;scorch.mesh.material.opacity=0.8;
-  const crack=bombFx.cracks.find(v=>v.life<=0)||bombFx.cracks[0];
-  crack.mesh.position.set(p.x,Math.max(0.48,p.y+0.22),p.z);
-  crack.mesh.rotation.y=Math.random()*Math.PI*2;
-  crack.mesh.visible=true;crack.life=999;crack.grow=0;crack.maxS=11*scale;
-  crack.mesh.scale.set(0.5,1,0.5);crack.mesh.material.opacity=0.9;
-  if(hitBuilding){
-    const hole=bombFx.holes.find(v=>v.life<=0)||bombFx.holes[0];
-    const toCam=pos.clone().sub(p);toCam.y=0;
-    if(toCam.lengthSq()>0.01)toCam.normalize();else toCam.set(0,0,1);
-    hole.mesh.position.copy(p).addScaledVector(toCam,1.1);
-    hole.mesh.visible=true;hole.life=999;hole.grow=0;hole.maxS=12*scale;
-    hole.mesh.scale.set(2,2,1);hole.mesh.material.opacity=0.96;
-    // 煙塵柱：命中處持續冒煙上升數秒
-    smokeEmitters.push({p:p.clone(),t:5.5,dur:5.5,acc:0,strength:scale});
-    if(smokeEmitters.length>10)smokeEmitters.shift();
+/* 慶典視覺：花瓣彩紙＋氣球升起＋柔和擴散環（建築保持完整） */
+function celebrationVisual(p,scale,balloonCount){
+  spawnPetals(p.x,p.y+0.7,p.z,Math.round(150*scale),6.5*scale,6.5,2.3,1.7);
+  spawnPetals(p.x,p.y+1.4,p.z,Math.round(70*scale),3.5,4.5,2.8,1.25);
+  spawnBalloons(p.x,p.y,p.z,balloonCount);
+  const ring=supplyFx.rings.find(r=>r.t>=r.dur)||supplyFx.rings[0];
+  ring.t=0;ring.maxR=14*scale;ring.dur=1.15;ring.mesh.visible=true;
+  ring.mesh.material.color.setHex(0x34d399);
+  ring.mesh.position.set(p.x,p.y+0.35,p.z);
+  const ring2=supplyFx.rings.find(r=>r.t>=r.dur);
+  if(ring2){
+    ring2.t=-0.16;ring2.maxR=10*scale;ring2.dur=1.3;ring2.mesh.visible=true;
+    ring2.mesh.material.color.setHex(0xffc845);
+    ring2.mesh.position.set(p.x,p.y+0.5,p.z);
   }
-  return distCam;
 }
-function miniExplosion(p,scale){
-  if(!bombFx)return;
-  const distCam=explosionVisual(p,scale,true);
-  spawnDebris(p.x,p.y,p.z,Math.round(70*scale),12*scale);
-  AudioSys.explosion(distCam,0.5*scale);
-  shake=Math.min(1.1,shake+clamp(7/Math.max(8,distCam),0.04,0.3)*scale);
-  groundShake=Math.min(0.6,groundShake+0.18*scale);
-}
-function explodeAt(p){
-  if(!bombFx)return;
+function deliverAt(p){
+  if(!supplyFx)return;
   const distCam=pos.distanceTo(p);
-  AudioSys.explosion(distCam,1);
-  // 命中瞬間：全屏閃光＋慢動作＋鏡頭強震/地面震動＋FOV 衝擊
-  flashDom=Math.max(flashDom,clamp(1.15-distCam/130,0.35,1));
-  slowmoT=0.35;timeScale=0.25;
-  shake=Math.min(1.5,shake+clamp(22/Math.max(6,distCam),0.2,1.25));
-  groundShake=Math.min(0.9,groundShake+clamp(14/Math.max(8,distCam),0.12,0.75));
-  fovKick=Math.min(9,fovKick+clamp(160/Math.max(10,distCam),1.5,7));
-  // 範圍傷害判定（先判，視覺依是否命中建築）
   const bx=p.x,by=-p.z;
-  let hitBuilding=null,hitDmg=0;
-  for(const t of BOMB_TARGETS){
-    if(t.destroyed)continue;
-    const d=Math.hypot(bx-t.cx,by-t.cy);
-    const inPoly=pointInPoly(bx,by,t.poly);
-    if(inPoly||d<t.r*0.72){
-      hitBuilding=t;hitDmg=(inPoly||d<t.r*0.45)?1:0.5;break;
-    }
-  }
-  explosionVisual(p,1,!!hitBuilding);
-  if(hitBuilding){
-    const t=hitBuilding;
+  const roof=roofTargetAt(bx,by);
+  const onPlayground=!roof&&p.y<2.5&&
+    Math.hypot(bx-PLAYGROUND.cx,by-PLAYGROUND.cy)<=PLAYGROUND.r;
+  if(roof||onPlayground){
     comboCount++;comboTimer=4.5;
     const mult=comboMult();
-    t.hp-=hitDmg;
-    t.hitPoints.push(p.clone());
-    const hitPts=Math.round(100*hitDmg*mult/10)*10;
-    bombScore+=hitPts;
-    scorePopup('命中 +'+hitPts+(mult>1?'　連擊 ×'+mult:''),'hit');
-    spawnDebris(p.x,p.y,p.z,190,16);
-    if(t.hp<=0){
-      t.destroyed=true;t.collapseT=0.001;
-      const colPts=Math.round(500*mult/10)*10;
-      bombScore+=colPts;
-      scorePopup('建築倒塌 +'+colPts,'collapse');
-      spawnDebris(p.x,Math.min(p.y+5,t.h),p.z,320,19);
-      spawnSmoke(p.x,t.h*0.55,p.z,170,10,4.5,4.2,false);
-      smokeEmitters.push({p:B2T(t.cx,t.cy,t.h*0.4),t:7,dur:7,acc:0,strength:1.6});
-      // 連鎖小爆炸：倒塌過程中延遲引爆（火球＋碎塊＋音效）
-      for(let i=0;i<6;i++){
-        const a=Math.random()*Math.PI*2,rr=t.r*(0.15+Math.random()*0.4);
-        chainQueue.push({t:0.35+i*0.42+Math.random()*0.25,
-          p:new THREE.Vector3(t.cx+Math.cos(a)*rr,
-            Math.max(1.2,t.h*(0.75-i*0.11)),-(t.cy+Math.sin(a)*rr)),
-          scale:0.55+Math.random()*0.35});
-      }
-      showWarn(t.name+' 倒塌！破壞分數 '+bombScore,2.6);
-      if(BOMB_SEQ[bombSeqIdx]!==undefined&&BOMB_TARGETS[BOMB_SEQ[bombSeqIdx]]===t){
-        bombSeqIdx++;
-        if(bombSeqIdx>=BOMB_SEQ.length){
-          bombDone=true;
-          showWarn('投彈任務完成！總破壞分數 '+bombScore+'（Y 修復重玩）',4);
+    const current=supplyDone?null:SUPPLY_TARGETS[SUPPLY_SEQ[supplySeqIdx]];
+    if(roof&&current&&roof===current){
+      roof.delivered=Math.min(SUPPLY_NEED,roof.delivered+1);
+      const pts=Math.round(100*mult/10)*10;
+      supplyScore+=pts;
+      scorePopup('送達 +'+pts+(mult>1?'　連擊 ×'+mult:''),'hit');
+      if(roof.delivered>=SUPPLY_NEED){
+        const bonus=Math.round(500*mult/10)*10;
+        supplyScore+=bonus;
+        scorePopup('送達完成 +'+bonus,'complete');
+        celebrationVisual(p,1.5,16);
+        AudioSys.celebrate(distCam,true);
+        supplySeqIdx++;
+        if(supplySeqIdx>=SUPPLY_SEQ.length){
+          supplyDone=true;
+          showWarn('空中補給投放完成！總慶典分數 '+supplyScore+'（Y 重置）',4);
           AudioSys.chime();
+        }else{
+          showWarn(roof.name+'補給送達完成！下一站：'+
+            SUPPLY_TARGETS[SUPPLY_SEQ[supplySeqIdx]].name+'屋頂',2.6);
         }
+      }else{
+        celebrationVisual(p,1,9);
+        AudioSys.celebrate(distCam,false);
+        showWarn('補給箱送達'+roof.name+'屋頂！（'+roof.delivered+' / '+SUPPLY_NEED+
+          '）慶典分數 '+supplyScore,1.9);
       }
+    }else if(roof){
+      const pts=Math.round(40*mult/10)*10;
+      supplyScore+=pts;
+      scorePopup('送達 +'+pts+(mult>1?'　連擊 ×'+mult:''),'hit');
+      celebrationVisual(p,0.8,6);
+      AudioSys.celebrate(distCam,false);
+      showWarn('補給箱送達'+roof.name+'屋頂！'+
+        (current?'目前目標：'+current.name+'屋頂':'慶典分數 '+supplyScore),1.9);
     }else{
-      showWarn('命中 '+t.name+'！耐久 '+Math.max(0,t.hp)+' / '+t.maxHp+'　分數 '+bombScore,1.8);
-      // 受損建築延遲小爆炸（二次爆炸）
-      chainQueue.push({t:0.55,p:p.clone().add(new THREE.Vector3(
-        (Math.random()-0.5)*7,1.5,(Math.random()-0.5)*7)),scale:0.5});
+      const pts=Math.round(60*mult/10)*10;
+      supplyScore+=pts;
+      scorePopup('操場送達 +'+pts+(mult>1?'　連擊 ×'+mult:''),'hit');
+      celebrationVisual(p,0.9,8);
+      AudioSys.celebrate(distCam,false);
+      showWarn('補給箱送達操場目標區！慶典分數 '+supplyScore,1.9);
     }
-    applyBuildingDamageVisual(t);
   }else{
     comboCount=0;comboTimer=0;
-    scorePopup('未命中','miss');
-    spawnDebris(p.x,p.y,p.z,80,11);
+    scorePopup('落在空地','miss');
+    spawnPetals(p.x,p.y+0.5,p.z,36,2.6,2.6,1.6,1.5);
+    AudioSys.pop(distCam,0.8);
+    showWarn('補給箱落在空地，下次瞄準綠色落點標記',1.7);
   }
   refreshTargetMarker();updateHUD();
 }
-const _dm=new THREE.Matrix4(),_dq=new THREE.Quaternion(),_de=new THREE.Euler(),_ds=new THREE.Vector3();
-const _down=new THREE.Vector3(0,-1,0),_bdir=new THREE.Vector3();
 function updateParticlePool(P,dt){
   for(let i=0;i<P.n;i++){
     if(P.life[i]<=0)continue;
     P.life[i]-=dt;
     if(P.life[i]<=0){P.pos[i*3+1]=-60;continue;}
     P.vel[i*3+1]-=P.grav[i]*dt;
-    const drag=Math.max(0,1-1.35*dt);
+    const drag=Math.exp(-1.15*dt);
     P.vel[i*3]*=drag;P.vel[i*3+2]*=drag;
+    P.vel[i*3+1]*=Math.exp(-0.55*dt);       // 花瓣緩緩飄落
+    P.vel[i*3]+=Math.sin(elapsed*5.2+i*1.7)*dt*1.6;   // 飄搖
+    P.vel[i*3+2]+=Math.cos(elapsed*4.6+i*2.3)*dt*1.6;
     P.pos[i*3]+=P.vel[i*3]*dt;P.pos[i*3+1]+=P.vel[i*3+1]*dt;P.pos[i*3+2]+=P.vel[i*3+2]*dt;
     if(P.pos[i*3+1]<0.32)P.pos[i*3+1]=0.32;
   }
   P.geo.attributes.position.needsUpdate=true;
   P.geo.attributes.color.needsUpdate=true;
 }
-function updateBombing(dt){
-  if(!bombFx)return;
-  bombCd=Math.max(0,bombCd-dt);
+function updateSupply(dt){
+  if(!supplyFx)return;
+  supplyCd=Math.max(0,supplyCd-dt);
   if(comboTimer>0){comboTimer-=dt;if(comboTimer<=0)comboCount=0;}
-  if(bombAmmo<12){
-    bombRegen+=dt;
-    if(bombRegen>=4){bombRegen=0;bombAmmo++;updateHUD();}
+  if(supplyAmmo<12){
+    supplyRegen+=dt;
+    if(supplyRegen>=4){supplyRegen=0;supplyAmmo++;updateHUD();}
   }
-  for(const b of bombs){
+  for(const b of crates){
     if(!b.active)continue;
-    const steps=4,sdt=dt/steps;
-    for(let i=0;i<steps&&b.active;i++){
-      b.vel.y-=22*sdt;b.pos.addScaledVector(b.vel,sdt);
-      const bx=b.pos.x,by=-b.pos.z;
-      let boom=b.pos.y<=surfaceHeightAt(bx,by)+0.15;
-      if(!boom)for(const s of collSegs){
-        if(b.pos.y>=s.h+0.15)continue;
-        if(bx<s.minx||bx>s.maxx||by<s.miny||by>s.maxy)continue;
-        const dx=s.x2-s.x1,dy=s.y2-s.y1,len2=dx*dx+dy*dy;
-        let tt=len2?((bx-s.x1)*dx+(by-s.y1)*dy)/len2:0;tt=clamp(tt,0,1);
-        if(Math.hypot(bx-(s.x1+dx*tt),by-(s.y1+dy*tt))<0.45){boom=true;break;}
+    if(b.state==='landed'){
+      // 落地停留：傘面攤平、箱體輕彈，約 5 秒後縮小收起
+      b.landT+=dt;
+      const flat=clamp(b.landT/0.6,0,1);
+      b.canopy.scale.set(1+flat*0.25,Math.max(0.16,1-flat*0.84),1+flat*0.25);
+      b.canopy.rotation.z=flat*0.5;
+      b.mesh.position.y=b.pos.y+Math.abs(Math.sin(Math.min(b.landT,0.9)*7))*
+        0.12*Math.max(0,1-b.landT/0.9);
+      b.ribbons.forEach((rb,ri)=>{rb.rotation.x=Math.sin(elapsed*3+ri*2+b.phase)*0.25;});
+      if(b.landT>4.6){
+        const k=clamp(1-(b.landT-4.6)/0.5,0.01,1);
+        b.mesh.scale.setScalar(k);
       }
-      if(boom){b.active=false;b.mesh.visible=false;AudioSys.whistleStop(b);explodeAt(b.pos.clone());}
+      if(b.landT>=5.1){b.active=false;b.state='idle';b.mesh.visible=false;}
+      continue;
     }
-    if(b.active){
-      b.mesh.position.copy(b.pos);
-      // 彈體沿速度方向（彈頭朝前）＋繞彈軸旋轉
-      if(b.vel.lengthSq()>0.5){
-        _bdir.copy(b.vel).normalize();
-        b.mesh.quaternion.setFromUnitVectors(_down,_bdir);
-        b.spin+=dt*7;b.mesh.rotateY(b.spin);
+    const steps=4,sdt=dt/steps;
+    for(let i=0;i<steps&&b.state==='falling';i++){
+      b.age=supplyVelStep(b.vel,b.age,sdt);
+      b.pos.addScaledVector(b.vel,sdt);
+      if(crateHitsSurface(b.pos)){
+        b.state='landed';b.landT=0;
+        AudioSys.fallChimeStop(b);
+        deliverAt(b.pos.clone());
       }
-      // 紅色閃爍燈＋光暈脈動
-      const blink=(Math.sin(elapsed*22)>0)?1:0.12;
-      b.lamp.material.color.setRGB(1*blink+0.25,0.08*blink,0.12*blink);
-      b.glow.material.opacity=0.35+0.6*blink;
-      const gs=1.5+blink*0.9;b.glow.scale.set(gs,gs,1);
-      AudioSys.whistleUpdate(b,pos.distanceTo(b.pos));
-      // 下落軌跡煙尾（濃煙＋火花）
-      b.trailAcc+=dt*70;
+    }
+    if(b.state==='falling'){
+      b.mesh.position.copy(b.pos);
+      const o=clamp(b.age/0.5,0,1),open=o*o*(3-2*o);
+      const cs=lerp(0.3,1,open);
+      b.canopy.scale.set(cs,cs,cs);
+      b.canopy.rotation.z=0;
+      b.mesh.rotation.z=Math.sin(elapsed*2.1+b.phase)*0.15*open;
+      b.mesh.rotation.x=Math.cos(elapsed*1.7+b.phase)*0.11*open;
+      b.mesh.rotation.y+=dt*0.35;
+      const pulse=1+Math.sin(elapsed*6+b.phase)*0.25;
+      b.beacon.scale.setScalar(pulse);
+      b.ribbons.forEach((rb,ri)=>{
+        rb.rotation.x=Math.sin(elapsed*9+ri*2.1+b.phase)*0.55;
+        rb.rotation.z=Math.cos(elapsed*7.4+ri*1.7+b.phase)*0.4;
+      });
+      AudioSys.fallChimeUpdate(b,pos.distanceTo(b.pos));
+      // 下落彩紙小尾巴
+      b.trailAcc+=dt*13;
       while(b.trailAcc>=1){
         b.trailAcc-=1;
-        spawnSmoke(b.pos.x,b.pos.y+0.7,b.pos.z,1,0.35,0.5,1.15,false);
-        if(Math.random()<0.5)
-          spawnBombParticles(b.pos.x,b.pos.y+0.7,b.pos.z,1,0.3,0.3,0.5,[1,0.6,0.15],[0.9,0.25,0.05],1);
+        spawnPetals(b.pos.x,b.pos.y+0.7,b.pos.z,1,0.3,0.15,0.95,0.7);
       }
+    }else{
+      b.mesh.position.copy(b.pos);
+      b.mesh.rotation.z*=0.6;b.mesh.rotation.x*=0.6;
     }
   }
-  // 落點預測（脈動放大＋擴散圈）
+  // 落點預測（綠色脈動＋擴散圈）
   if(predictMarker){
-    const show=playMode==='bomb'&&!paused&&crashTimer<=0&&bombAmmo>0;
+    const show=playMode==='supply'&&!paused&&crashTimer<=0&&supplyAmmo>0;
     predictMarker.visible=!!show;
     if(show){
       const lp=predictLanding();
@@ -898,133 +828,50 @@ function updateBombing(dt){
       u.expand.scale.set(2.6+ek*4.6,2.6+ek*4.6,1);
       u.expand.material.opacity=0.85*(1-ek);
       u.main.material.opacity=0.7+0.3*Math.sin(elapsed*7);
-      u.beam.material.opacity=0.16+0.14*Math.sin(elapsed*7);
+      u.beam.material.opacity=0.14+0.12*Math.sin(elapsed*7);
     }
   }
   if(targetMarker&&targetMarker.visible){
     targetMarker.rotation.y+=dt*0.7;
     const ts=1+Math.sin(elapsed*4)*0.07;targetMarker.scale.set(ts,1,ts);
   }
-  // 延遲連鎖小爆炸
-  for(let i=chainQueue.length-1;i>=0;i--){
-    chainQueue[i].t-=dt;
-    if(chainQueue[i].t<=0){
-      const c=chainQueue.splice(i,1)[0];
-      miniExplosion(c.p,c.scale);
-    }
+  if(playgroundMarker&&playgroundMarker.visible){
+    const ps=1+Math.sin(elapsed*3.2)*0.03;
+    playgroundMarker.scale.set(ps,1,ps);
   }
-  // 煙塵柱發射器（持續上升數秒，逐漸減弱）
-  for(let i=smokeEmitters.length-1;i>=0;i--){
-    const e=smokeEmitters[i];e.t-=dt;
-    if(e.t<=0){smokeEmitters.splice(i,1);continue;}
-    const k=e.t/e.dur;
-    e.acc+=dt*46*e.strength*(0.35+0.65*k);
-    while(e.acc>=1){
-      e.acc-=1;
-      spawnSmoke(e.p.x+(Math.random()-0.5)*3.5,e.p.y+Math.random()*1.5,
-        e.p.z+(Math.random()-0.5)*3.5,1,0.7,4.6,3.6,Math.random()<0.55);
-      if(Math.random()<0.16)
-        spawnBombParticles(e.p.x,e.p.y+0.5,e.p.z,1,0.6,2.4,0.9,[1,0.5,0.1],[0.7,0.15,0.02],0.5);
-    }
+  updateParticlePool(supplyFx.petals,dt);
+  for(const bl of supplyFx.balloons){
+    if(bl.life<=0)continue;
+    bl.life-=dt;
+    if(bl.life<=0){bl.mesh.visible=false;continue;}
+    bl.mesh.position.addScaledVector(bl.vel,dt);
+    bl.mesh.position.x+=Math.sin(elapsed*2.4+bl.phase)*dt*0.9;
+    bl.mesh.position.z+=Math.cos(elapsed*2.1+bl.phase)*dt*0.9;
+    bl.mesh.rotation.z=Math.sin(elapsed*2.6+bl.phase)*0.16;
+    const age=bl.dur-bl.life;
+    const popIn=clamp(age/0.28,0.01,1);
+    bl.mesh.scale.setScalar(0.6+0.4*(1-Math.pow(1-popIn,2)));
+    bl.mat.opacity=bl.life<0.7?0.95*clamp(bl.life/0.7,0,1):0.95;
   }
-  // 分段倒塌動畫（約 3.2 秒）＋揚塵大煙塵＋地面震動
-  for(const t of BOMB_TARGETS){
-    if(t.destroyed&&t.collapseT>0&&t.collapseT<1){
-      const prev=t.collapseT;
-      t.collapseT=Math.min(1,t.collapseT+dt*0.31);
-      applyCollapse(t);
-      const mainPhase=t.collapseT>0.42&&t.collapseT<0.86;
-      groundShake=Math.min(0.85,groundShake+dt*(mainPhase?1.5:0.55));
-      if(Math.random()<dt*(mainPhase?34:16)){
-        const c=B2T(t.cx+(Math.random()-0.5)*t.r*0.7,t.cy+(Math.random()-0.5)*t.r*0.7,1.2);
-        spawnSmoke(c.x,c.y,c.z,mainPhase?16:8,7,3.2,3.4,false);
-        spawnDebris(c.x,t.h*0.3,c.z,mainPhase?12:5,8);
-      }
-      if(prev<0.42&&t.collapseT>=0.42){   // 進入主倒塌段：結構斷裂轟鳴＋大揚塵
-        AudioSys.explosion(pos.distanceTo(B2T(t.cx,t.cy,t.h*0.5)),0.7);
-        const c=B2T(t.cx,t.cy,1.5);
-        spawnSmoke(c.x,c.y,c.z,120,13,4,4,false);
-        shake=Math.min(1.2,shake+0.35);
-      }
-      if(t.collapseT>=1){
-        const c=B2T(t.cx,t.cy,1.2);
-        spawnSmoke(c.x,c.y,c.z,90,11,3,4.4,false);
-        groundShake=Math.min(0.9,groundShake+0.4);
-      }
-    }
-  }
-  updateParticlePool(bombFx.particles,dt);
-  updateParticlePool(bombFx.smoke,dt);
-  // 碎塊
-  const D=bombFx.debris;
-  for(let i=0;i<D.n;i++){
-    const it=D.items[i];
-    if(it.life>0){
-      it.life-=dt;
-      it.vel.y-=20*dt;
-      it.pos.addScaledVector(it.vel,dt);
-      if(it.pos.y<0.3){it.pos.y=0.3;it.vel.y*=-0.32;it.vel.x*=0.62;it.vel.z*=0.62;it.rv.multiplyScalar(0.5);}
-      it.rot.x+=it.rv.x*dt;it.rot.y+=it.rv.y*dt;it.rot.z+=it.rv.z*dt;
-      if(it.life<=0)it.pos.y=-60;
-    }
-    _de.copy(it.rot);_dq.setFromEuler(_de);_ds.set(it.scale,it.scale,it.scale);
-    _dm.compose(it.pos,_dq,_ds);
-    D.mesh.setMatrixAt(i,_dm);
-  }
-  D.mesh.instanceMatrix.needsUpdate=true;
-  for(const r of bombFx.rings){
+  for(const r of supplyFx.rings){
     if(r.t>=r.dur){r.mesh.visible=false;continue;}
     r.t+=dt;if(r.t<0){r.mesh.material.opacity=0;continue;}
     const k=r.t/r.dur,e=1-Math.pow(1-k,2.4);
     const sc=Math.max(0.01,r.maxR*e);r.mesh.scale.set(sc,sc,sc);
-    r.mesh.material.opacity=0.9*(1-k);
-  }
-  for(const s of bombFx.shells){
-    if(s.t>=s.dur){s.mesh.visible=false;continue;}
-    s.t+=dt;const k=s.t/s.dur,e=1-Math.pow(1-k,2);
-    const sc=Math.max(0.01,s.maxR*e);s.mesh.scale.set(sc,sc*0.72,sc);
-    s.mesh.material.opacity=0.34*(1-k);
-  }
-  // 裂紋焦黑擴散＋破口貼片長大（約 0.8 秒擴散到位後常駐，修復時清除）
-  for(const c of bombFx.cracks){
-    if(c.life>0&&c.grow<1){
-      c.grow=Math.min(1,c.grow+dt*1.5);
-      const e=1-Math.pow(1-c.grow,2),sc=0.5+(c.maxS-0.5)*e;
-      c.mesh.scale.set(sc,1,sc);
-    }
-  }
-  for(const h of bombFx.holes){
-    if(h.life>0&&h.grow<1){
-      h.grow=Math.min(1,h.grow+dt*1.8);
-      const e=1-Math.pow(1-h.grow,2),sc=2+(h.maxS-2)*e;
-      h.mesh.scale.set(sc,sc*0.85,1);
-    }
-  }
-  if(bombFx.flashT<0.65){
-    bombFx.flashT+=dt;
-    const k=bombFx.flashT/0.65;
-    const sc=6+k*26;bombFx.flash.scale.set(sc,sc,1);
-    bombFx.flash.material.opacity=0.72*(1-k);
-    if(k>=1)bombFx.flash.visible=false;
-  }
-  // 火光點光源閃爍衰減
-  if(bombFx.lightT<1.4){
-    bombFx.lightT+=dt;
-    const k=bombFx.lightT/1.4;
-    bombFx.light.intensity=Math.max(0,4.2*(1-k)*(0.72+Math.random()*0.55));
-    if(k>=1)bombFx.light.intensity=0;
+    r.mesh.material.opacity=0.8*(1-k);
   }
 }
 function setPlayMode(m){
+  if(m==='bomb')m='supply';   // 舊名稱相容：行為一律是空中補給投放
   playMode=m;mission=(m==='mission');finished=false;finishTimer=0;
   if(m==='mission'){cpIndex=0;missionTime=0;timerOn=false;collisions=0;}
-  if(m==='bomb'){bombAmmo=Math.max(bombAmmo,6);refreshTargetMarker();}
+  if(m==='supply'){supplyAmmo=Math.max(supplyAmmo,6);refreshTargetMarker();}
   if(predictMarker)predictMarker.visible=false;
   refreshRings();refreshTargetMarker();syncButtons();updateHUD();
 }
 function cyclePlayMode(){
-  setPlayMode(playMode==='mission'?'free':playMode==='free'?'bomb':'mission');
-  showWarn(playMode==='mission'?'光圈任務模式':playMode==='free'?'自由飛行模式':'投彈任務模式（B 投彈）',1.8);
+  setPlayMode(playMode==='mission'?'free':playMode==='free'?'supply':'mission');
+  showWarn(playMode==='mission'?'光圈任務模式':playMode==='free'?'自由飛行模式':'空中補給投放模式（B 投放補給）',1.8);
 }
 
 /* ---------- HUD（自建 DOM＋CSS，繁中） ---------- */
@@ -1061,15 +908,12 @@ function buildUI(){
   '#fpvHelp{left:50%;bottom:calc(10px + env(safe-area-inset-bottom));transform:translateX(-50%);'+
     'font-size:13.5px;white-space:nowrap;max-width:96vw;overflow:hidden;text-overflow:ellipsis}'+
   '#fpvWarn{position:absolute;left:50%;top:22%;transform:translateX(-50%);font-size:26px;'+
-    'font-weight:900;color:#fca5a5;display:none}'+
-  '#fpvFlash{position:absolute;inset:0;pointer-events:none;opacity:0;'+
-    'background:radial-gradient(circle at 50% 55%,rgba(255,246,220,0.98) 0%,'+
-    'rgba(255,190,90,0.75) 42%,rgba(255,110,30,0.35) 72%,rgba(255,80,20,0) 100%)}'+
+    'font-weight:900;color:#fde68a;display:none}'+
   '#fpvScorePops{position:absolute;left:50%;top:34%;transform:translateX(-50%);'+
     'text-align:center;pointer-events:none}'+
   '.fpvPop{position:relative;font-size:34px;font-weight:900;color:#fde68a;white-space:nowrap;'+
     'text-shadow:0 2px 0 #92400e,0 4px 14px rgba(0,0,0,.85);animation:fpvPopAnim 1.45s ease-out forwards}'+
-  '.fpvPop.collapse{font-size:46px;color:#fca5a5;text-shadow:0 2px 0 #7f1d1d,0 5px 18px rgba(0,0,0,.9)}'+
+  '.fpvPop.complete{font-size:46px;color:#86efac;text-shadow:0 2px 0 #14532d,0 5px 18px rgba(0,0,0,.9)}'+
   '.fpvPop.miss{font-size:22px;color:#cbd5e1}'+
   '@keyframes fpvPopAnim{0%{opacity:0;transform:scale(0.4) translateY(16px)}'+
     '14%{opacity:1;transform:scale(1.28) translateY(0)}26%{transform:scale(1)}'+
@@ -1114,18 +958,17 @@ function buildUI(){
     '<div>耐久 <b id="fpvDurNum">100</b></div><div class="fpvBarBg"><div class="fpvBar" id="fpvDur" style="width:100%"></div></div>'+
     '<div>電量 <b id="fpvBatNum">100%</b></div><div class="fpvBarBg"><div class="fpvBar" id="fpvBat" style="width:100%"></div></div>'+
     '<div id="fpvBest"></div>'+
-    '<div id="fpvBomb" style="display:none;color:#fecaca"></div>'+
+    '<div id="fpvSupply" style="display:none;color:#bbf7d0"></div>'+
   '</div>'+
-  '<div id="fpvFlash"></div>'+
   '<div id="fpvScorePops"></div>'+
   '<div id="fpvWarn"></div>'+
   '<div class="fpvPanel" id="fpvHelp">W/S 前後　A/D 偏航　Q/E 平移　空白/R 上升　F/Ctrl 下降　'+
-    'Shift 加速　拖曳看方向　滾輪/＋－ 檔位　C 第三人稱　T 任務/自由/投彈　B/右鍵 投彈　Y 修復建築　0 重置　Esc 暫停</div>'+
+    'Shift 加速　拖曳看方向　滾輪/＋－ 檔位　C 第三人稱　T 任務/自由/補給投放　B/右鍵 投放補給　Y 重置補給　0 重置　Esc 暫停</div>'+
   '<div id="fpvBtns">'+
     '<button class="fpvBtn" id="fpvBtnCam">第三人稱（C）</button>'+
     '<button class="fpvBtn" id="fpvBtnMode">自由飛行（T）</button>'+
-    '<button class="fpvBtn" id="fpvBtnBomb" style="display:none;background:rgba(90,10,10,.85)">投彈（B）</button>'+
-    '<button class="fpvBtn" id="fpvBtnRepair" style="display:none">修復建築（Y）</button>'+
+    '<button class="fpvBtn" id="fpvBtnSupply" style="display:none;background:rgba(6,78,59,.88)">投放補給（B）</button>'+
+    '<button class="fpvBtn" id="fpvBtnResetSupply" style="display:none">重置補給（Y）</button>'+
     '<button class="fpvBtn" id="fpvBtnReset">重置（0）</button>'+
     '<button class="fpvBtn" id="fpvBtnSound">螺旋槳聲：開</button>'+
   '</div>'+
@@ -1134,8 +977,8 @@ function buildUI(){
   document.body.appendChild(root);
   ui.root=root;
   ['fpvSpeed','fpvAlt','fpvGear','fpvGearMax','fpvMode','fpvCp','fpvTime','fpvNext',
-   'fpvDur','fpvDurNum','fpvBat','fpvBatNum','fpvBest','fpvBomb','fpvWarn','fpvFlash','fpvScorePops','fpvArrow','fpvTarget',
-   'fpvHorizonInner','fpvBtnCam','fpvBtnMode','fpvBtnBomb','fpvBtnRepair','fpvBtnReset','fpvBtnSound',
+   'fpvDur','fpvDurNum','fpvBat','fpvBatNum','fpvBest','fpvSupply','fpvWarn','fpvScorePops','fpvArrow','fpvTarget',
+   'fpvHorizonInner','fpvBtnCam','fpvBtnMode','fpvBtnSupply','fpvBtnResetSupply','fpvBtnReset','fpvBtnSound',
    'fpvJoyL','fpvJoyR'].forEach(id=>{ui[id]=document.getElementById(id);});
 
   const mkOverlay=(id,html)=>{
@@ -1151,12 +994,13 @@ function buildUI(){
     '<p><b>桌面：</b>W/S 前進後退、A/D 偏航轉向、Q/E 左右平移（方向鍵同理：上/下前後、左/右偏航）、'+
     '空白或 R 上升、F 或 Ctrl 下降、Shift 加速、滑鼠拖曳看方向、滾輪或 ＋/－ 調速度檔位、'+
     'C 切第一/第三人稱、T 切任務/自由、0 重置、Esc 暫停。</p>'+
-    '<p><b>投彈任務：</b>依序炸毀志學樓 → 綜合大樓 → 忠孝樓 → 體育館 → 悅學樓（每棟 3 發），'+
-    'B 鍵/滑鼠右鍵/投彈鈕投彈，紅色標記為預測落點，炸彈 12 顆自動補給，Y 修復建築。</p>'+
-    '<p><b>手機/iPad：</b>左搖桿前後＋偏航、右搖桿平移＋升降、投彈鈕投彈。</p>'+
+    '<p><b>空中補給投放：</b>依序把補給箱送到志學樓 → 綜合大樓 → 忠孝樓 → 體育館 → 悅學樓屋頂'+
+    '（每棟送達 3 箱），B 鍵/滑鼠右鍵/投放鈕投放補給，綠色標記為預測落點，'+
+    '補給箱 12 個自動補充，操場目標區也可送達得分，Y 重置。</p>'+
+    '<p><b>手機/iPad：</b>左搖桿前後＋偏航、右搖桿平移＋升降、投放鈕投放補給。</p>'+
     '<div class="row"><button class="fpvBtn" id="fpvBtnGo">開始飛行</button>'+
     '<button class="fpvBtn" id="fpvBtnFree">自由飛行</button>'+
-    '<button class="fpvBtn" id="fpvBtnBombMode">投彈任務</button></div>');
+    '<button class="fpvBtn" id="fpvBtnSupplyMode">空中補給投放</button></div>');
   ui.pausePanel=mkOverlay('fpvPause',
     '<h2>穿越機暫停</h2><p id="fpvPauseInfo"></p>'+
     '<div class="row"><button class="fpvBtn" id="fpvBtnResume">繼續飛行</button>'+
@@ -1173,7 +1017,7 @@ function buildUI(){
   const on=(id,fn)=>{document.getElementById(id).onclick=()=>{enableSound();fn();};};
   on('fpvBtnGo',()=>{ui.startPanel.style.display='none';});
   on('fpvBtnFree',()=>{ui.startPanel.style.display='none';setPlayMode('free');});
-  on('fpvBtnBombMode',()=>{ui.startPanel.style.display='none';setPlayMode('bomb');});
+  on('fpvBtnSupplyMode',()=>{ui.startPanel.style.display='none';setPlayMode('supply');});
   on('fpvBtnResume',()=>setPaused(false));
   on('fpvBtnRestart',()=>{setPaused(false);reset(true);});
   on('fpvBtnToggleMode',()=>{setPaused(false);cyclePlayMode();});
@@ -1182,8 +1026,8 @@ function buildUI(){
   on('fpvBtnResultFree',()=>{ui.resultPanel.style.display='none';setPlayMode('free');});
   ui.fpvBtnCam.onclick=()=>{enableSound();thirdPerson=!thirdPerson;syncButtons();};
   ui.fpvBtnMode.onclick=()=>{enableSound();cyclePlayMode();};
-  ui.fpvBtnBomb.onclick=()=>{enableSound();dropBomb();};
-  ui.fpvBtnRepair.onclick=()=>{enableSound();repairBuildings();showWarn('建築已修復',1.6);};
+  ui.fpvBtnSupply.onclick=()=>{enableSound();dropSupply();};
+  ui.fpvBtnResetSupply.onclick=()=>{enableSound();resetSupply();showWarn('補給任務已重置',1.6);};
   ui.fpvBtnReset.onclick=()=>{enableSound();reset(true);};
   ui.fpvBtnSound.onclick=()=>{
     enableSound();AudioSys.soundOn=!AudioSys.soundOn;syncButtons();};
@@ -1210,11 +1054,11 @@ function bindJoystick(el,vec){
 function syncButtons(){
   if(!ui.fpvBtnCam)return;
   ui.fpvBtnCam.textContent=thirdPerson?'第一人稱（C）':'第三人稱（C）';
-  ui.fpvBtnMode.textContent=playMode==='mission'?'自由飛行（T）':playMode==='free'?'投彈任務（T）':'光圈任務（T）';
+  ui.fpvBtnMode.textContent=playMode==='mission'?'自由飛行（T）':playMode==='free'?'空中補給投放（T）':'光圈任務（T）';
   ui.fpvBtnSound.textContent='螺旋槳聲：'+(AudioSys.soundOn?'開':'關');
-  if(ui.fpvBtnBomb)ui.fpvBtnBomb.style.display=playMode==='bomb'?'':'none';
-  if(ui.fpvBtnRepair)ui.fpvBtnRepair.style.display=playMode==='bomb'?'':'none';
-  ui.fpvMode.textContent=(playMode==='mission'?'光圈任務模式':playMode==='free'?'自由飛行':'投彈任務模式')+
+  if(ui.fpvBtnSupply)ui.fpvBtnSupply.style.display=playMode==='supply'?'':'none';
+  if(ui.fpvBtnResetSupply)ui.fpvBtnResetSupply.style.display=playMode==='supply'?'':'none';
+  ui.fpvMode.textContent=(playMode==='mission'?'光圈任務模式':playMode==='free'?'自由飛行':'空中補給投放模式')+
     (auto?'・自動巡航中':'')+(thirdPerson?'・第三人稱':'・第一人稱');
 }
 function fmtTime(s){
@@ -1243,7 +1087,7 @@ function reset(full){
   vel.set(0,0,0);yaw=0;pitch=0;roll=0;yawVel=0;
   durability=100;battery=100;crashTimer=0;shake=0;
   if(full&&mission){cpIndex=0;missionTime=0;timerOn=false;collisions=0;finished=false;}
-  if(full&&playMode==='bomb'){bombAmmo=12;bombCd=0;}
+  if(full&&playMode==='supply'){supplyAmmo=12;supplyCd=0;}
   refreshRings();updateHUD();
 }
 function setGear(i){
@@ -1377,8 +1221,8 @@ function bindInput(){
     if(paused)return;
     if(k==='c'&&!e.repeat){thirdPerson=!thirdPerson;syncButtons();}
     if(k==='t'&&!e.repeat)cyclePlayMode();
-    if(k==='b'&&!e.repeat)dropBomb();
-    if(k==='y'&&!e.repeat){repairBuildings();showWarn('建築已修復',1.6);}
+    if(k==='b'&&!e.repeat)dropSupply();
+    if(k==='y'&&!e.repeat){resetSupply();showWarn('補給任務已重置',1.6);}
     if(k==='0'&&!e.repeat)reset(true);
     if((k==='+'||k==='=')&&!e.repeat)setGear(gear+1);
     if((k==='-'||k==='_')&&!e.repeat)setGear(gear-1);
@@ -1388,7 +1232,7 @@ function bindInput(){
   renderer.domElement.addEventListener('pointerdown',e=>{
     if(!active)return;
     enableSound();
-    if(e.button===2){dropBomb();return;}   // 滑鼠右鍵投彈
+    if(e.button===2){dropSupply();return;}   // 滑鼠右鍵投放補給
     dragLook={id:e.pointerId,x:e.clientX,y:e.clientY};
   });
   renderer.domElement.addEventListener('contextmenu',e=>{if(active)e.preventDefault();});
@@ -1456,8 +1300,8 @@ function stepPhysics(dt){
     }
     pitch=lerp(pitch,clamp(-vel.y*0.03,-0.35,0.35),Math.min(1,dt*3));
     throttle=clamp(0.35+vel.length()/40,0,1);
-  }else if(auto&&playMode==='bomb'){
-    const t=BOMB_TARGETS[BOMB_SEQ[Math.min(bombSeqIdx,BOMB_SEQ.length-1)]];
+  }else if(auto&&playMode==='supply'){
+    const t=SUPPLY_TARGETS[SUPPLY_SEQ[Math.min(supplySeqIdx,SUPPLY_SEQ.length-1)]];
     const target=B2T(t.cx,t.cy,t.h+20);
     _des.copy(target).sub(pos);
     const dist=_des.length();
@@ -1470,11 +1314,13 @@ function stepPhysics(dt){
       const yawT=Math.atan2(-vel.x,-vel.z);
       yawVel=clamp(wrapAngle(yawT-yaw)*3,-2.4,2.4);yaw+=yawVel*dt;
     }
-    pitch=lerp(pitch,-0.32,Math.min(1,dt*3)); // 俯視目標建築
+    pitch=lerp(pitch,-0.32,Math.min(1,dt*3)); // 俯視目標屋頂
     throttle=clamp(0.4+vel.length()/40,0,1);
-    if(!bombDone&&bombCd<=0&&bombAmmo>0){
+    if(!supplyDone&&supplyCd<=0&&supplyAmmo>0){
+      // 緩降約 5 秒：在途箱數已達該棟尚缺數就先等落地，不連丟浪費
+      const falling=crates.filter(b=>b.state==='falling').length;
       const lp=predictLanding();
-      if(Math.hypot(lp.x-t.cx,-lp.z-t.cy)<t.r*0.55)dropBomb();
+      if(falling<SUPPLY_NEED-t.delivered&&pointInPoly(lp.x,-lp.z,t.poly))dropSupply();
     }
   }else if(!finished||!mission){
     const fwdIn=((keys['w']||keys['arrowup'])?1:0)-((keys['s']||keys['arrowdown'])?1:0)-joyL.y;
@@ -1524,13 +1370,10 @@ function stepPhysics(dt){
     drone.visible=thirdPerson;
     for(const p of props)p.g.rotation.y+=p.dir*dt*(46+throttle*70);
   }
-  // 相機（爆炸強震：高頻隨機抖動＋地面震動低頻正弦衰減）
+  // 相機（shake 僅來自撞擊回饋，補給送達不震動）
   shake=Math.max(0,shake-dt*1.15);
-  groundShake=Math.max(0,groundShake-dt*0.55);
-  const gX=Math.sin(shakePhase*39)*groundShake*0.34+Math.sin(shakePhase*23+1.7)*groundShake*0.22;
-  const gY=Math.sin(shakePhase*47+0.6)*groundShake*0.4+Math.sin(shakePhase*29)*groundShake*0.2;
-  const shX=(Math.random()-0.5)*shake*0.85+gX,shY=(Math.random()-0.5)*shake*0.85+gY;
-  const shRoll=(Math.random()-0.5)*shake*0.16+Math.sin(shakePhase*31)*groundShake*0.05;
+  const shX=(Math.random()-0.5)*shake*0.5,shY=(Math.random()-0.5)*shake*0.5;
+  const shRoll=(Math.random()-0.5)*shake*0.1;
   if(thirdPerson){
     forwardVec(_fwd);
     camera.position.copy(pos).addScaledVector(_fwd,-7.5);
@@ -1546,9 +1389,8 @@ function stepPhysics(dt){
     camera.rotation.x=pitch-tilt*0.55+(Math.random()-0.5)*shake*0.05;
     camera.rotation.z=roll+shRoll;
   }
-  // FOV 隨速度微增＋爆炸衝擊瞬間放大
-  fovKick=Math.max(0,fovKick-dt*16);
-  const fovT=68+clamp(vel.length()/36,0,1)*14+fovKick;
+  // FOV 隨速度微增
+  const fovT=68+clamp(vel.length()/36,0,1)*14;
   if(Math.abs(camera.fov-fovT)>0.05){camera.fov=lerp(camera.fov,fovT,Math.min(1,dt*4));camera.updateProjectionMatrix();}
   AudioSys.update(throttle,active&&!paused);
   // 電量消耗（約 4 分鐘續航，油門越大耗越快）
@@ -1586,25 +1428,25 @@ function updateHUD(){
   ui.fpvBat.className='fpvBar'+(battery<25?' low':'');
   ui.fpvBatNum.textContent=Math.round(battery)+'%';
   ui.fpvBest.textContent=best?('最佳 '+fmtTime(best.time)+'・評級 '+best.grade):'';
-  if(ui.fpvBomb){
-    ui.fpvBomb.style.display=playMode==='bomb'?'block':'none';
-    if(playMode==='bomb'){
-      const t=bombDone?null:BOMB_TARGETS[BOMB_SEQ[bombSeqIdx]];
-      ui.fpvBomb.innerHTML='炸彈 <b>'+bombAmmo+'</b> / 12'+(bombCd>0?'（冷卻中）':'')+
-        '<br>破壞分數 <b>'+bombScore+'</b>'+
-        (comboCount>1?'<br>連擊 <b>×'+comboMult()+'</b>（'+comboCount+' 連命中）':'')+
-        '<br>目標 '+(bombDone?'全部倒塌！Y 修復重玩':t.name+'（耐久 '+Math.max(0,t.hp)+' / '+t.maxHp+'）');
+  if(ui.fpvSupply){
+    ui.fpvSupply.style.display=playMode==='supply'?'block':'none';
+    if(playMode==='supply'){
+      const t=supplyDone?null:SUPPLY_TARGETS[SUPPLY_SEQ[supplySeqIdx]];
+      ui.fpvSupply.innerHTML='補給箱 <b>'+supplyAmmo+'</b> / 12'+(supplyCd>0?'（冷卻中）':'')+
+        '<br>慶典分數 <b>'+supplyScore+'</b>'+
+        (comboCount>1?'<br>連擊 <b>×'+comboMult()+'</b>（'+comboCount+' 連送達）':'')+
+        '<br>目標 '+(supplyDone?'全部送達！Y 重置':t.name+'屋頂（送達 '+t.delivered+' / '+SUPPLY_NEED+' 箱）');
     }
   }
-  if(playMode==='bomb'){
-    if(bombDone){
-      ui.fpvNext.textContent='投彈任務完成！Y 修復建築';
+  if(playMode==='supply'){
+    if(supplyDone){
+      ui.fpvNext.textContent='空中補給投放完成！Y 重置';
       ui.fpvTarget.textContent='';ui.fpvArrow.style.opacity='0.25';
     }else{
-      const t=BOMB_TARGETS[BOMB_SEQ[bombSeqIdx]];
+      const t=SUPPLY_TARGETS[SUPPLY_SEQ[supplySeqIdx]];
       const target=B2T(t.cx,t.cy,t.h);
       const d=pos.distanceTo(target);
-      ui.fpvNext.textContent='目標建築：'+t.name+'（'+Math.round(d)+' m）B 投彈';
+      ui.fpvNext.textContent='目標屋頂：'+t.name+'（'+Math.round(d)+' m）B 投放補給';
       ui.fpvTarget.textContent=t.name+' '+Math.round(d)+'m';
       ui.fpvArrow.style.opacity='1';
       const yawT=Math.atan2(-(target.x-pos.x),-(target.z-pos.z));
@@ -1640,14 +1482,15 @@ function init(ctx){
   scene=ctx.scene;camera=ctx.camera;renderer=ctx.renderer;
   group=new THREE.Group();group.visible=false;scene.add(group);
   drone=buildDrone();group.add(drone);
-  buildRings();buildBombing();buildUI();bindInput();
+  buildRings();buildSupply();buildUI();bindInput();
 }
 function enter(ctx){
   init(ctx);ctxRef=ctx;active=true;paused=false;
   group.visible=true;
   refreshCollision();
   reset(true);
-  if(params.get('fpv-bomb')==='1'||location.hash.includes('fpv-bomb'))setPlayMode('bomb');
+  if(params.get('fpv-supply')==='1'||params.get('fpv-bomb')==='1'||
+     location.hash.includes('fpv-supply')||location.hash.includes('fpv-bomb'))setPlayMode('supply');
   else if(params.get('fpv-free')==='1')setPlayMode('free');
   if(params.get('fpv-auto')==='1'||location.hash.includes('fpv-auto'))setAuto(true);
   ui.root.style.display='block';
@@ -1661,10 +1504,10 @@ function enter(ctx){
 }
 function exit(){
   active=false;
-  for(const b of bombs){if(b.active){b.active=false;b.mesh.visible=false;}AudioSys.whistleStop(b);}
-  repairBuildings();              // 離開穿越機模式還原校園建築
+  resetSupply();                  // 離開穿越機模式清除補給箱與慶典效果（建築從未被改動）
   if(predictMarker)predictMarker.visible=false;
   if(targetMarker)targetMarker.visible=false;
+  if(playgroundMarker)playgroundMarker.visible=false;
   if(group)group.visible=false;
   if(ui.root)ui.root.style.display='none';
   if(ui.startPanel)ui.startPanel.style.display='none';
@@ -1677,24 +1520,14 @@ function exit(){
 function update(rawDt){
   if(!active)return;
   refreshCollision();            // GLB/collision 延遲載入完成後自動取得最新線段
-  const realDt=Math.min(rawDt,0.05);
-  // 慢動作：爆炸後 timeScale 0.25 持續 0.35 秒（真實時間計時），之後平滑恢復 1
-  if(!paused&&slowmoT>0){slowmoT-=realDt;timeScale=0.25;}
-  else if(!paused&&timeScale<1)timeScale=Math.min(1,timeScale+realDt*3.2);
-  const dt=Math.max(realDt*timeScale,0.0001);
-  elapsed+=dt;shakePhase+=realDt;
+  const dt=Math.max(Math.min(rawDt,0.05),0.0001);
+  elapsed+=dt;
   if(paused){
     AudioSys.update(0,false);
-    for(const b of bombs)if(b.active&&b.whistle)AudioSys.whistleUpdate(b,1e9);
     return;
   }
-  // 全屏閃光以真實時間衰減（不受慢動作拖長）
-  if(flashDom>0){
-    flashDom=Math.max(0,flashDom-realDt*4.6);
-    if(ui.fpvFlash)ui.fpvFlash.style.opacity=flashDom.toFixed(3);
-  }
   if(hitCooldown>0)hitCooldown-=dt;
-  if(warnTimer>0){warnTimer-=realDt;if(warnTimer<=0)ui.fpvWarn.style.display='none';}
+  if(warnTimer>0){warnTimer-=dt;if(warnTimer<=0)ui.fpvWarn.style.display='none';}
   if(crashTimer>0){
     crashTimer-=dt;
     vel.y-=9.8*dt;               // 墜落
@@ -1710,7 +1543,7 @@ function update(rawDt){
   if(mission&&!finished&&(timerOn||auto))missionTime+=dt;
   if(auto&&mission&&!finished)timerOn=true;
   stepPhysics(dt);
-  updateBombing(dt);
+  updateSupply(dt);
   checkCheckpoint();
   // 光圈旋轉發光
   for(const grp of ringMeshes){
@@ -1733,15 +1566,25 @@ window.FpvMode={
   get auto(){return auto;},
   setAuto:setAuto,reset:function(){reset(true);},setGear:setGear,
   setMission:setMission,setPlayMode:setPlayMode,cyclePlayMode:cyclePlayMode,
-  dropBomb:dropBomb,repairBuildings:repairBuildings,
+  dropSupply:dropSupply,dropBomb:dropSupply,           // dropBomb 為舊名別名（投放補給）
+  resetSupply:resetSupply,repairBuildings:resetSupply, // repairBuildings 為舊名別名（重置補給）
   get playMode(){return playMode;},
-  get bombInfo(){return {ammo:bombAmmo,score:bombScore,seqIdx:bombSeqIdx,done:bombDone,
-    targets:BOMB_TARGETS.map(t=>({name:t.name,hp:t.hp,destroyed:t.destroyed,collapseT:t.collapseT}))};},
-  explodeAt:function(x,y,z){explodeAt(B2T(x,y,z));}, // 驗證把手（Blender 座標）
-  get timeScale(){return timeScale;},
+  get supplyInfo(){return {ammo:supplyAmmo,score:supplyScore,seqIdx:supplySeqIdx,
+    done:supplyDone,need:SUPPLY_NEED,
+    targets:SUPPLY_TARGETS.map(t=>({name:t.name,delivered:t.delivered,need:SUPPLY_NEED,
+      complete:t.delivered>=SUPPLY_NEED}))};},
+  get bombInfo(){return {ammo:supplyAmmo,score:supplyScore,seqIdx:supplySeqIdx,
+    done:supplyDone,
+    targets:SUPPLY_TARGETS.map(t=>({name:t.name,delivered:t.delivered,need:SUPPLY_NEED,
+      hp:SUPPLY_NEED-t.delivered,destroyed:false,collapseT:0}))};},
+  deliverAt:function(x,y,z){deliverAt(B2T(x,y,z));},   // 驗證把手（Blender 座標）
+  explodeAt:function(x,y,z){deliverAt(B2T(x,y,z));},   // 舊名別名（送達慶典）
+  get timeScale(){return 1;},
   get combo(){return {count:comboCount,mult:comboMult()};},
-  get fxCounts(){return bombFx?{debris:bombFx.debris.n,particles:bombFx.particles.n,
-    smoke:bombFx.smoke.n,chain:chainQueue.length,emitters:smokeEmitters.length}:null;},
+  get fxCounts(){return supplyFx?{petals:supplyFx.petals.n,
+    balloons:supplyFx.balloons.length,rings:supplyFx.rings.length,
+    crates:crates.length,
+    landed:crates.filter(b=>b.state==='landed').length}:null;},
   setThirdPerson:function(v){thirdPerson=!!v;syncButtons();},
   get pos(){return {x:pos.x,y:-pos.z,z:pos.y};},       // Blender 座標 (x東,y北,z高)
   get speed(){return vel.length();},

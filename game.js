@@ -630,7 +630,8 @@ function pick(e){
 /* 額外模式（explore/race/defense/cs.js）：enter(ctx)/exit/update(dt) 同 musou/fpv 介面 */
 const EXTRA_MODES={orient:()=>window.OrientMode,hide:()=>window.HideMode,
   parkour:()=>window.ParkourMode,kart:()=>window.KartMode,
-  tower:()=>window.TowerMode,zombie:()=>window.ZombieMode,cs:()=>window.CsMode};
+  tower:()=>window.TowerMode,zombie:()=>window.ZombieMode,cs:()=>window.CsMode,
+  stars:()=>window.StarsMode};
 function modeCtx(){return{scene:scene,camera:camera,renderer:renderer,
   getSegments:()=>collSegments,setMode:setMode,
   collideWorld:(pos,r)=>{const p={x:pos.x,y:-pos.z};collideCircle(p,r);pos.x=p.x;pos.z=-p.y;}};}
@@ -704,7 +705,7 @@ function setMode(m){
   syncMenuCurrent();
   try{const h={walk:'#walk',orbit:'#orbit',game:'#game',menu:'#game',musou:'#musou',fpv:'#fpv',
     orient:'#orient',hide:'#hide',parkour:'#parkour',kart:'#kart',tower:'#tower',
-    zombie:'#zombie',cs:'#cs'}[m];
+    zombie:'#zombie',cs:'#cs',stars:'#stars'}[m];
     if(h&&location.hash!==h&&!location.hash.includes('view='))history.replaceState(null,'',h);}catch(e){}
   $('btnStart').textContent=runActive?'繼續遊戲':'開始遊戲';
   if(m==='walk'&&prev!=='walk'){
