@@ -77,7 +77,7 @@ python3 build_single.py --glb 新模型.glb --collision collision.json --out 輸
 
 - 模型：匯出腳本的俯視與局部截圖對照照片（左照片、右渲染的對照圖在建模專案）。
 - 碰撞／路徑：用 `collision.json` 線段做圓形推擠模擬，
-  檢查關鍵路徑（校門→風雨走廊→忠孝樓、穿廊貫穿、教室進出）零阻擋，
+  檢查關鍵路徑（校門→風雨走廊→忠孝穿堂→光華園）零阻擋、建築 footprint 全擋，
   以及往圍牆外移動被擋。
 - 遊戲：headless Chrome 載入實測——進遊戲、任務推進、開寶箱、敵人生成、
   Boss、升級、音樂開關、iPad 版面，page errors 為 0。
