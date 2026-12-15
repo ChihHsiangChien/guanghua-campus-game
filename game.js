@@ -346,7 +346,7 @@ function updateTracers(dt){
 
 /* ---------- 遊戲狀態 ---------- */
 let mode='menu';           // menu | orbit | walk | game | paused | over | musou | fpv
-let campusGroup=null;      // 校園 GLB（赤霞關模式時隱藏）
+let campusGroup=null;      // 校園 GLB（赤霞關戰場即校園操場，共用同一模型）
 let yaw=0,pitch=0;         // 視角（walk/game 共用）
 const player={x:spawnPoint[0],y:spawnPoint[1],hp:100,maxHp:100,invuln:0,bob:0};
 let score=0,kills=0,wave=0,spawnQueue=[],spawnTimer=0,waveRest=0,runActive=false;
@@ -631,11 +631,16 @@ function setMode(m){
   const prev=mode;mode=m;resetInput();
   if(prev==='musou'&&m!=='musou'&&window.MusouMode)MusouMode.exit();
   if(prev==='fpv'&&m!=='fpv'&&window.FpvMode)FpvMode.exit();
-  if(m!=='musou'&&!campusGroup&&typeof loadAll==='function')loadAll(); // fpv 需要校園 GLB，未載入先觸發載入
-  if(m==='musou'&&window.MusouMode){$('loading').style.display='none';MusouMode.enter({scene:scene,camera:camera,renderer:renderer});}
+  if(!campusGroup&&typeof loadAll==='function')loadAll(); // 赤霞關/FPV 都用校園 GLB，未載入先觸發載入
+  if(m==='musou'&&window.MusouMode){
+    if(!campusGroup)$('loading').style.display='block';
+    MusouMode.enter({scene:scene,camera:camera,renderer:renderer,
+      getSegments:()=>collSegments,
+      collideWorld:(pos,r)=>{const p={x:pos.x,y:-pos.z};collideCircle(p,r);pos.x=p.x;pos.z=-p.y;}});
+  }
   if(m==='fpv'&&window.FpvMode)FpvMode.enter({scene:scene,camera:camera,renderer:renderer,
     getSegments:()=>collSegments,setMode:setMode}); // 碰撞線段即時傳入，不複製一份過期資料
-  if(campusGroup)campusGroup.visible=(m!=='musou');
+  if(campusGroup)campusGroup.visible=true; // 赤霞關場景就是校園，不隱藏
   controls.enabled=false;
   gun.visible=(m==='game'||m==='paused'||m==='upgrade');
   slimeGroup.visible=(m==='game'||m==='paused'||m==='over'||m==='upgrade'||m==='win');
@@ -889,7 +894,7 @@ function placeWalkAtGate(){
 }
 function onModelLoaded(gltf){
   campusGroup=gltf.scene;scene.add(gltf.scene);
-  if(mode==='musou'){campusGroup.visible=false;$('loading').style.display='none';collectLabelOccluders(gltf.scene);return;}
+  if(mode==='musou'){campusGroup.visible=true;$('loading').style.display='none';collectLabelOccluders(gltf.scene);return;}
   collectLabelOccluders(gltf.scene);
   $('loading').style.display='none';
   if(mode==='fpv')return; // 已先進穿越機模式：GLB 載入後自動顯示，不覆蓋 fpv
@@ -920,8 +925,7 @@ function loadAll(){
       '載入校園模型中… '+Math.round(xhr.loaded/xhr.total*100)+'%';},
     err=>{$('loading').textContent='模型載入失敗，請確認 guanghua_campus.glb 與本頁同目錄。';});
 }
-if(location.hash.includes('fpv')||new URLSearchParams(location.search).get('fpv-auto')==='1'
-   ||!(location.hash.includes('musou')||new URLSearchParams(location.search).get('auto')==='1'))loadAll(); // #fpv 需要校園 GLB，正常載入
+loadAll(); // 赤霞關戰場為校園操場，與其他模式共用 GLB，一律載入
 
 /* ---------- 主迴圈 ---------- */
 const clock=new THREE.Clock();

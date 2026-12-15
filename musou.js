@@ -1,6 +1,8 @@
 'use strict';
-/* 赤霞關・呂布無雙：原創三國題材 3D 第三人稱動作模式
-   程序建模（無外部資產）、InstancedMesh 批次敵兵、粒子/刀光/衝擊波物件池。
+/* 赤霞關・呂布無雙：原創三國題材 3D 第三人稱動作模式，戰場為光華國中操場
+   （共用 game.js 已載入的校園 GLB 與 collision.json 碰撞；呂布程序建模、
+   InstancedMesh 批次敵兵、粒子/刀光/衝擊波物件池。座標為 three.js 世界座標：
+   操場中心約 (58,27)，跑道長軸朝東北 (0.743,-0.669)。
    相容 vendor Three.js r147 全域 THREE。由 game.js setMode('musou') 進入。 */
 (function(){
 const M={};
@@ -12,6 +14,20 @@ const rand=(a,b)=>a+Math.random()*(b-a);
 const V3=THREE.Vector3;
 const tmpV=new V3(),tmpV2=new V3(),tmpQ=new THREE.Quaternion(),tmpE=new THREE.Euler(),tmpM=new THREE.Matrix4(),tmpS=new V3(1,1,1);
 const params=new URLSearchParams(location.search);
+/* 戰場：光華國中操場（three 座標，Blender 操場中心約 (58,-27) -> three (58,27)） */
+const ARENA={x:58,z:27};
+const AXIS={x:0.743,z:-0.669};   // 跑道長軸（朝東北）
+const PERP={x:0.669,z:0.743};    // 跑道短軸（朝東南，志學樓側）
+const SPAWN={x:47,z:42};         // 呂布出生：操場西南內場
+let collideWorld=null;           // game.js 傳入：collision.json 線段推擠（建築/圍牆）
+function collidePos(pos,r){
+  if(collideWorld)collideWorld(pos,r);
+  pos.x=clamp(pos.x,-128,143);pos.z=clamp(pos.z,-96,82); // 校園範圍
+}
+function movePos(pos,dx,dz,r){
+  const steps=Math.max(1,Math.ceil(Math.hypot(dx,dz)/0.18));
+  for(let i=0;i<steps;i++){pos.x+=dx/steps;pos.z+=dz/steps;collidePos(pos,r);}
+}
 
 /* ---------- 材質 ---------- */
 function mat(c,r,m){return new THREE.MeshStandardMaterial({color:c,roughness:r==null?0.75:r,metalness:m||0,flatShading:true});}
@@ -38,129 +54,65 @@ function cyl(rt,rb,h,seg,material,x,y,z,parent){
 const flags=[],braziers=[];
 function buildEnvironment(){
   const g=new THREE.Group();group.add(g);
-  // 天空穹頂（夕陽漸層）
-  const sky=new THREE.Mesh(new THREE.SphereGeometry(420,24,14),new THREE.ShaderMaterial({
+  // 天空穹頂（夕陽漸層，罩住整個校園；主場景為校園 GLB 本身）
+  const sky=new THREE.Mesh(new THREE.SphereGeometry(520,24,14),new THREE.ShaderMaterial({
     side:THREE.BackSide,depthWrite:false,fog:false,
     uniforms:{},
     vertexShader:'varying vec3 vP;void main(){vP=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
     fragmentShader:'varying vec3 vP;void main(){float h=normalize(vP).y;'+
-      'vec3 top=vec3(0.16,0.10,0.28);vec3 mid=vec3(0.72,0.26,0.16);vec3 low=vec3(1.0,0.55,0.22);'+
+      'vec3 top=vec3(0.30,0.34,0.58);vec3 mid=vec3(0.86,0.48,0.30);vec3 low=vec3(1.0,0.66,0.34);'+
       'vec3 c=h>0.22?mix(mid,top,smoothstep(0.22,0.75,h)):mix(low,mid,smoothstep(-0.05,0.22,h));'+
       'gl_FragColor=vec4(c,1.0);}'
   }));
-  g.add(sky);
-  // 夕陽
-  const sunSprite=new THREE.Mesh(new THREE.CircleGeometry(26,32),
-    new THREE.MeshBasicMaterial({color:0xffd9a0,fog:false,transparent:true,opacity:0.95}));
-  sunSprite.position.set(-90,52,-330);g.add(sunSprite);
-  const sunGlow=new THREE.Mesh(new THREE.CircleGeometry(58,32),
-    new THREE.MeshBasicMaterial({color:0xff7a30,fog:false,transparent:true,opacity:0.28,depthWrite:false}));
-  sunGlow.position.set(-90,52,-335);g.add(sunGlow);
-  // 地面（程序紋理）
-  const cv=document.createElement('canvas');cv.width=cv.height=512;
-  const cx=cv.getContext('2d');cx.fillStyle='#4e3826';cx.fillRect(0,0,512,512);
-  for(let i=0;i<9000;i++){cx.fillStyle='rgba('+(60+Math.random()*90|0)+','+(42+Math.random()*60|0)+','+(24+Math.random()*36|0)+',0.5)';
-    cx.fillRect(Math.random()*512,Math.random()*512,2+Math.random()*5,2+Math.random()*5);}
-  for(let i=0;i<60;i++){cx.strokeStyle='rgba(40,26,16,0.35)';cx.beginPath();
-    const x=Math.random()*512,y=Math.random()*512;cx.moveTo(x,y);cx.lineTo(x+rand(-60,60),y+rand(-24,24));cx.stroke();}
-  const gtex=new THREE.CanvasTexture(cv);gtex.wrapS=gtex.wrapT=THREE.RepeatWrapping;gtex.repeat.set(16,16);
-  gtex.encoding=THREE.sRGBEncoding;
-  const ground=new THREE.Mesh(new THREE.CircleGeometry(190,48),
-    new THREE.MeshStandardMaterial({map:gtex,roughness:1}));
-  ground.rotation.x=-Math.PI/2;ground.receiveShadow=true;g.add(ground);
-  // 中央紅土大道
-  const road=new THREE.Mesh(new THREE.PlaneGeometry(17,150),mat(0x5f3826,1));
-  road.rotation.x=-Math.PI/2;road.position.set(0,0.03,-12);road.receiveShadow=true;g.add(road);
-  // 焦痕池（炎爆後留下）
+  sky.position.set(ARENA.x,0,ARENA.z);g.add(sky);
+  // 夕陽（西北方，綜合大樓後方）
+  const sunSprite=new THREE.Mesh(new THREE.CircleGeometry(30,32),
+    new THREE.MeshBasicMaterial({color:0xffe2b0,fog:false,transparent:true,opacity:0.95}));
+  sunSprite.position.set(ARENA.x-190,86,ARENA.z-330);g.add(sunSprite);
+  const sunGlow=new THREE.Mesh(new THREE.CircleGeometry(66,32),
+    new THREE.MeshBasicMaterial({color:0xff8a3a,fog:false,transparent:true,opacity:0.26,depthWrite:false}));
+  sunGlow.position.set(ARENA.x-190,86,ARENA.z-336);g.add(sunGlow);
+  // 焦痕池（炎爆後留在操場地面）
   M.scorchPool=[];
   for(let i=0;i<10;i++){
-    const s=new THREE.Mesh(new THREE.CircleGeometry(1,24),
+    const sc=new THREE.Mesh(new THREE.CircleGeometry(1,24),
       new THREE.MeshBasicMaterial({color:0x120a06,transparent:true,opacity:0,depthWrite:false}));
-    s.rotation.x=-Math.PI/2;s.position.y=0.05;s.visible=false;g.add(s);
-    M.scorchPool.push({mesh:s,life:0});
+    sc.rotation.x=-Math.PI/2;sc.position.y=0.06;sc.visible=false;g.add(sc);
+    M.scorchPool.push({mesh:sc,life:0});
   }
-  /* 城牆與門樓（北側 z=-52） */
-  const wall=new THREE.Group();wall.position.z=-52;g.add(wall);
-  box(150,13,7,MAT.stone,0,6.5,0,wall);
-  box(150,1.6,8.4,MAT.stoneDark,0,13.6,0,wall);
-  for(let x=-72;x<=72;x+=6)box(3.2,2.2,1.2,MAT.stoneDark,x,15.2,3.4,wall); // 垛口
-  // 城門洞（黑底 + 拱框）
-  const gateDark=box(15,10.5,1,mat(0x0d0705,1),0,5.25,3.6,wall);gateDark.castShadow=false;
-  box(2,11,1.4,MAT.woodDark,-8.4,5.5,3.7,wall);box(2,11,1.4,MAT.woodDark,8.4,5.5,3.7,wall);
-  box(19,2,1.4,MAT.woodDark,0,11.4,3.7,wall);
-  // 門樓
-  const tower=new THREE.Group();tower.position.set(0,14.4,0);wall.add(tower);
-  box(30,8,11,MAT.redDark,0,4,0,tower);
-  for(let x=-12;x<=12;x+=6)box(1.1,8,1.1,MAT.woodDark,x,4,5.6,tower);
-  box(33,1.2,13,MAT.woodDark,0,8.4,0,tower);
-  const roof1=new THREE.Mesh(new THREE.ConeGeometry(21,6.5,4),MAT.roof);
-  roof1.position.y=12.2;roof1.rotation.y=Math.PI/4;roof1.scale.set(1.25,1,0.62);
-  roof1.castShadow=true;tower.add(roof1);
-  box(2.2,3.4,0.4,MAT.gold,0,5.6,5.9,tower); // 匾額
-  // 兩側角樓
-  [-52,52].forEach(x=>{
-    const t=new THREE.Group();t.position.set(x,0,0);wall.add(t);
-    box(13,17,10,MAT.stoneDark,0,8.5,0,t);
-    const r=new THREE.Mesh(new THREE.ConeGeometry(11,5.5,4),MAT.roof);
-    r.position.y=19.8;r.rotation.y=Math.PI/4;r.scale.set(1,1,0.8);r.castShadow=true;t.add(r);
-    box(3.4,4.6,0.5,MAT.redDark,0,12,5.2,t);
-  });
-  // 旌旗
-  function flag(x,y,z,h,scale){
-    const pole=cyl(0.09,0.11,h,6,MAT.woodDark,x,y+h/2,z,g);
+  // 旌旗：沿跑道兩側列陣（操場邊氛圍，不擋校舍）
+  function flag(x,z,h,scale){
+    cyl(0.09,0.11,h,6,MAT.woodDark,x,h/2,z,g);
     const geo=new THREE.PlaneGeometry(3.4*scale,1.7*scale,10,4);geo.translate(1.7*scale,0,0);
-    const f=new THREE.Mesh(geo,MAT.banner);f.position.set(x,y+h-1.1*scale,z);f.castShadow=true;g.add(f);
+    const f=new THREE.Mesh(geo,MAT.banner);f.position.set(x,h-1.1*scale,z);f.castShadow=true;g.add(f);
     const trim=new THREE.Mesh(new THREE.PlaneGeometry(3.4*scale,0.22*scale),MAT.gold);
     trim.position.set(0,-0.74*scale,0.01);f.add(trim);
     flags.push({mesh:f,phase:Math.random()*9,base:geo.attributes.position.array.slice()});
-    return pole;
   }
-  flag(-17,14.4,-52,13,1.25);flag(17,14.4,-52,13,1.25);
-  flag(-52,17,-52,10,1);flag(52,17,-52,10,1);
-  [-26,26].forEach(x=>{flag(x,0,-30,9,1);flag(x,0,6,9,1);flag(x,0,38,9,1);});
-  // 火盆
+  [-36,-18,0,18,36].forEach(d=>{
+    [-22,22].forEach(side=>{
+      flag(ARENA.x+AXIS.x*d+PERP.x*side,ARENA.z+AXIS.z*d+PERP.z*side,8.5,1);
+    });
+  });
+  flag(50,74,9,1.1);flag(66,74,9,1.1); // 校門內側兩旗（補兵湧入處）
+  // 火盆：跑道內場四周
   function brazier(x,z){
     cyl(0.16,0.3,1.5,7,MAT.black2,x,0.75,z,g);
     cyl(0.85,0.45,0.55,9,MAT.black2,x,1.7,z,g);
     const fire=new THREE.Mesh(new THREE.ConeGeometry(0.55,1.5,8),
       new THREE.MeshBasicMaterial({color:0xff7a26,transparent:true,opacity:0.85}));
     fire.position.set(x,2.6,z);g.add(fire);
-    const pt={intensity:1.15}; // 火光以火焰 mesh 表現，不加 PointLight（效能）
-    braziers.push({fire:fire,light:pt,phase:Math.random()*9,x:x,z:z});
+    braziers.push({fire:fire,light:{intensity:1.15},phase:Math.random()*9,x:x,z:z});
   }
-  brazier(-11,-38);brazier(11,-38);brazier(-20,-6);brazier(20,-6);brazier(-20,26);brazier(20,26);
-  // 拒馬
-  function barricade(x,z,rot){
-    const b=new THREE.Group();b.position.set(x,0,z);b.rotation.y=rot;g.add(b);
-    for(let i=-1;i<=1;i++){
-      const log=cyl(0.11,0.13,4.6,6,MAT.wood,i*1.5,1.05,0,b);
-      log.rotation.z=0.72;log.rotation.x=0.25;
-      const log2=cyl(0.11,0.13,4.6,6,MAT.wood,i*1.5,1.05,0,b);
-      log2.rotation.z=-0.72;log2.rotation.x=-0.25;
-      const spike=new THREE.Mesh(new THREE.ConeGeometry(0.13,1.5,6),MAT.woodDark);
-      spike.position.set(i*1.5,1.15,0.9);spike.rotation.x=Math.PI/2.4;spike.castShadow=true;b.add(spike);
-    }
-    const beam=cyl(0.13,0.13,5.4,6,MAT.woodDark,0,1.5,0,b);beam.rotation.z=Math.PI/2;
-  }
-  barricade(-17,-24,0.25);barricade(17,-24,-0.25);barricade(-24,14,1.1);barricade(24,14,-1.1);
-  barricade(-14,44,0.1);barricade(15,45,-0.15);
-  // 遠山
-  for(let i=0;i<14;i++){
-    const a=i/14*Math.PI*2+rand(-0.1,0.1),d=rand(230,320);
-    if(Math.sin(a)<-0.55)continue;
-    const h=rand(38,86);
-    const mtn=new THREE.Mesh(new THREE.ConeGeometry(rand(46,84),h,6),mat(0x4a3040,1));
-    mtn.position.set(Math.cos(a)*d,h/2-4,Math.sin(a)*d);g.add(mtn);
-  }
-  // 戰場邊界木樁
-  for(let i=0;i<36;i++){
-    const a=i/36*Math.PI*2;
-    cyl(0.09,0.13,1.7,5,MAT.woodDark,Math.cos(a)*58,0.85,Math.sin(a)*58+2,g);
-  }
-  // 燈光
-  const hemi=new THREE.HemisphereLight(0xffc9a3,0x3a2028,0.32);g.add(hemi);
-  const dir=new THREE.DirectionalLight(0xffb37a,0.85);
-  dir.position.set(-55,68,-80);dir.castShadow=true;
+  [-26,0,26].forEach(d=>{
+    [-16,16].forEach(side=>{
+      brazier(ARENA.x+AXIS.x*d+PERP.x*side,ARENA.z+AXIS.z*d+PERP.z*side);
+    });
+  });
+  // 燈光（夕陽暖光，校園本體光由 game.js 燈光提供、進入時略調暗）
+  const hemi=new THREE.HemisphereLight(0xffc9a3,0x3a2028,0.30);g.add(hemi);
+  const dir=new THREE.DirectionalLight(0xffb37a,0.8);
+  dir.position.set(ARENA.x-55,68,ARENA.z-80);dir.castShadow=true;
   dir.shadow.mapSize.set(1024,1024);
   dir.shadow.camera.left=-46;dir.shadow.camera.right=46;dir.shadow.camera.top=46;dir.shadow.camera.bottom=-46;
   dir.shadow.camera.near=5;dir.shadow.camera.far=260;dir.shadow.bias=-0.0006;
@@ -168,7 +120,7 @@ function buildEnvironment(){
 }
 
 /* ---------- 呂布（程序建模） ---------- */
-const P={pos:new V3(0,0,16),angle:Math.PI,vel:new V3(),hp:100,maxHp:100,gauge:35,
+const P={pos:new V3(SPAWN.x,0,SPAWN.z),angle:Math.atan2(AXIS.x,AXIS.z),vel:new V3(),hp:100,maxHp:100,gauge:35,
   attackT:-1,attackStage:0,buffered:false,hitDone:false,musouT:-1,musouBlasted:false,
   dashT:0,dashCd:0,hurtT:0,runPhase:0,moving:false,speedNow:0,deadT:0};
 let lubu={};
@@ -326,13 +278,18 @@ function buildSoldiers(){
   }
 }
 function respawnSoldier(s,initial){
-  const side=Math.random();
   if(initial){
-    const a=rand(0,Math.PI*2),d=rand(9,34);
-    s.pos.set(P.pos.x+Math.cos(a)*d,0,P.pos.z+Math.sin(a)*d-6);
-  }else if(side<0.55){s.pos.set(rand(-7,7),0,-46);}        // 城門湧出
-  else if(side<0.8){s.pos.set(rand()<0.5?-52:52,0,rand(-30,30));}
-  else{s.pos.set(rand(-40,40),0,52);}
+    // 操場內場/跑道橢圓環繞包圍（沿跑道長軸拉長，不進建築）
+    const a=rand(0,Math.PI*2),d=rand(10,31);
+    const lx=Math.cos(a)*d*1.22,lz=Math.sin(a)*d*0.72;
+    s.pos.set(ARENA.x+AXIS.x*lx+PERP.x*lz,0,ARENA.z+AXIS.z*lx+PERP.z*lz);
+  }else{
+    // 補兵從校門、操場兩端、志學樓前、綜合大樓前湧入
+    const pts=[[58,74],[58,74],[30,52],[86,2],[78,52],[38,8],[66,56],[24,34]];
+    const pt=pts[Math.floor(Math.random()*pts.length)];
+    s.pos.set(pt[0]+rand(-3,3),0,pt[1]+rand(-3,3));
+  }
+  collidePos(s.pos,0.45);
   s.y=0;s.vy=0;s.vel.set(0,0,0);s.hp=30;s.state='run';s.tumbleX=0;s.tumbleZ=0;s.deadCounted=false;
   s.angle=Math.atan2(P.pos.x-s.pos.x,P.pos.z-s.pos.z);
 }
@@ -679,7 +636,7 @@ function updateSoldiers(dt){
     s.t+=dt;s.phase+=dt*(s.state==='run'?1:0.25);
     if(s.state==='fly'){
       s.vy-=24*dt;s.y+=s.vy*dt;
-      s.pos.x+=s.vel.x*dt;s.pos.z+=s.vel.z*dt;
+      movePos(s.pos,s.vel.x*dt,s.vel.z*dt,0.45); // 擊飛撞建築/圍牆停下
       s.vel.x*=Math.max(0,1-0.55*dt);s.vel.z*=Math.max(0,1-0.55*dt);
       s.tumbleX+=s.spin*dt;s.tumbleZ+=s.spin*0.37*dt;
       if(s.y<=0){
@@ -715,7 +672,7 @@ function updateSoldiers(dt){
         s.angle=Math.atan2(px-s.pos.x,pz-s.pos.z);
       }else if(d>0.35){
         const sp=s.speed*clamp(d/3.2,0.35,1.35);
-        s.pos.x+=dx/d*sp*dt;s.pos.z+=dz/d*sp*dt;
+        movePos(s.pos,dx/d*sp*dt,dz/d*sp*dt,0.45);
         const targetA=Math.atan2(dx,dz);
         let da=targetA-s.angle;
         while(da>Math.PI)da-=Math.PI*2;while(da<-Math.PI)da+=Math.PI*2;
@@ -724,9 +681,7 @@ function updateSoldiers(dt){
         s.angle=Math.atan2(px-s.pos.x,pz-s.pos.z);
       }
     }
-    // 戰場邊界
-    const dc=Math.hypot(s.pos.x,s.pos.z-2);
-    if(dc>57&&s.state!=='fly'){s.pos.x*=57/dc;s.pos.z=2+(s.pos.z-2)*57/dc;}
+    if(s.state!=='fly')collidePos(s.pos,0.45);
   }
   // 分離（避免重疊成一團）
   for(let i=0;i<SOLDIER_N;i++){
@@ -761,6 +716,11 @@ function countNear(r){
 let autoTarget=null,autoRetarget=0,autoMoveA=0;
 function autoControl(dt){
   autoRetarget-=dt;G.autoAtkT-=dt;G.autoMusouCd-=dt;
+  const dArena=Math.hypot(P.pos.x-ARENA.x,P.pos.z-ARENA.z);
+  if(dArena>40){ // 自動展示留在操場一帶，校舍作背景
+    if(P.gauge>=50&&G.autoMusouCd<=0&&countNear(12)>=16&&startMusou())G.autoMusouCd=rand(9,13);
+    return {x:(ARENA.x-P.pos.x)/dArena,z:(ARENA.z-P.pos.z)/dArena};
+  }
   if(autoRetarget<=0){autoTarget=nearestSoldier();autoRetarget=0.7;}
   let mx=0,mz=0;
   if(autoTarget){
@@ -803,7 +763,7 @@ function updatePlayer(dt){
   if(P.deadT>0){
     P.deadT-=dt;
     lubu.body.rotation.x=lerp(lubu.body.rotation.x,-1.25,dt*5);
-    if(P.deadT<=0){P.hp=P.maxHp;P.pos.set(0,0,16);lubu.body.rotation.x=0;updateUI();}
+    if(P.deadT<=0){P.hp=P.maxHp;P.pos.set(SPAWN.x,0,SPAWN.z);lubu.body.rotation.x=0;updateUI();}
     lubu.root.position.copy(P.pos);lubu.root.rotation.y=P.angle;
     return;
   }
@@ -822,10 +782,9 @@ function updatePlayer(dt){
       let da=want-P.angle;while(da>Math.PI)da-=Math.PI*2;while(da<-Math.PI)da+=Math.PI*2;
       P.angle+=da*clamp(dt*13,0,1);
     }
-    P.pos.x+=move.x*speed*dt;P.pos.z+=move.z*speed*dt;
+    movePos(P.pos,move.x*speed*dt,move.z*speed*dt,0.55);
   }
-  const dc=Math.hypot(P.pos.x,P.pos.z-2);
-  if(dc>54){P.pos.x*=54/dc;P.pos.z=2+(P.pos.z-2)*54/dc;}
+  collidePos(P.pos,0.55);
   P.speedNow=lerp(P.speedNow,P.moving?speed:0,dt*8);
   P.runPhase+=dt*(2.2+P.speedNow*1.25);
   P.hp=clamp(P.hp+dt*1.1,0,P.maxHp);
@@ -940,7 +899,9 @@ function updateCamera(dt){
     camera.position.z+=rand(-1,1)*G.shake*0.34;
     G.shake*=Math.max(0,1-dt*6.5);
   }
-  camera.lookAt(P.pos.x+fx*2.2,2.0+lubu.root.position.y*0.55,P.pos.z+fz*2.2);
+  collidePos(camera.position,0.7); // 鏡頭不穿建築/圍牆
+  camera.position.y=Math.max(1.6,camera.position.y);
+  camera.lookAt(P.pos.x+fx*2.2,2.3+lubu.root.position.y*0.55,P.pos.z+fz*2.2);
   if(M.sunLight){
     M.sunLight.position.set(P.pos.x-55,68,P.pos.z-80);
     M.sunLight.target.position.copy(P.pos);
@@ -1022,7 +983,7 @@ function buildUI(){
   const root=document.createElement('div');root.id='musouUI';
   root.innerHTML=
     '<div id="musouHurt"></div>'+
-    '<div id="musouTitle"><h1>赤霞關</h1><div class="sub">呂布・一騎當千</div><div class="line"></div></div>'+
+    '<div id="musouTitle"><h1>赤霞關</h1><div class="sub">呂布・一騎當千｜光華國中操場</div><div class="line"></div></div>'+
     '<div id="musouModeTag">自動展示中</div>'+
     '<div id="musouBtns"><button class="musouBtn" id="musouModeBtn">手動接管</button>'+
     '<button class="musouBtn" id="musouSoundBtn">開啟音效</button></div>'+
@@ -1138,21 +1099,23 @@ let savedBg=null,savedFog=null;
 function init(ctx){
   if(inited)return;inited=true;
   scene=ctx.scene;camera=ctx.camera;renderer=ctx.renderer;
+  if(ctx.collideWorld)collideWorld=ctx.collideWorld;
   renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
-  group=new THREE.Group();group.visible=false;scene.add(group);
+  group=new THREE.Group();group.position.y=0.3;group.visible=false;scene.add(group); // 操場面高約0.3m
   buildEnvironment();buildLuBu();buildSoldiers();buildEffects();buildUI();bindInput();
   if(params.get('manual')==='1')autoMode=false;
   setAuto(autoMode);
   updateUI();
 }
 function enter(ctx){
+  if(ctx.collideWorld)collideWorld=ctx.collideWorld;
   init(ctx);active=true;group.visible=true;
   if(savedBg===null){savedBg=scene.background;savedFog=scene.fog;}
   scene.traverse(o=>{if(o.isLight&&!group.children.includes(o)&&o.parent!==group&&o.userData._musouDim===undefined){
     o.userData._musouDim=o.intensity;}});
-  scene.traverse(o=>{if(o.isLight&&o.userData._musouDim!==undefined)o.intensity=o.userData._musouDim*0.34;});
-  scene.background=new THREE.Color(0x35131f);
-  scene.fog=new THREE.Fog(0x6e2a22,55,300);
+  scene.traverse(o=>{if(o.isLight&&o.userData._musouDim!==undefined)o.intensity=o.userData._musouDim*0.62;});
+  scene.background=new THREE.Color(0x7a3b2e);
+  scene.fog=new THREE.Fog(0xa85a3c,110,520); // 夕陽霧氣，校園仍清楚可辨
   camera.fov=58;camera.updateProjectionMatrix();
   ui.root.style.display='block';
   G.camYaw=P.angle;G.camDist=13.5;G.camPitch=0.42;G.cineT=0;
