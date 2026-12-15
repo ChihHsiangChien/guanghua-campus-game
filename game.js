@@ -23,13 +23,67 @@ const sun=new THREE.DirectionalLight(0xfff2dd,1.15);
 sun.position.set(-180,260,140);scene.add(sun);
 const B=(x,y,z)=>new THREE.Vector3(x,z,-y); // Blender -> three
 const controls=new THREE.OrbitControls(camera,renderer.domElement);
-controls.enableDamping=true;controls.maxPolarAngle=Math.PI*0.495;
-controls.maxDistance=650;controls.minDistance=3;controls.autoRotateSpeed=0.55;
+controls.enabled=false; /* 環視改自訂 Google Earth 式操作 (下方 orbit), OrbitControls 僅借 target 儲存 */
+const orbit={target:new THREE.Vector3(0,0,0),radius:300,azimuth:0,polar:0.9};
+function orbitSyncFromCamera(){
+  orbit.target.copy(controls.target);
+  const d=camera.position.clone().sub(orbit.target);
+  orbit.radius=clamp(d.length(),3,900);
+  orbit.polar=clamp(Math.acos(clamp(d.y/(d.length()||1),-1,1)),0.05,1.52);
+  orbit.azimuth=Math.atan2(d.x,d.z);
+}
+function orbitApply(){
+  orbit.radius=clamp(orbit.radius,3,900);
+  orbit.polar=clamp(orbit.polar,0.05,1.52);
+  const sp=Math.sin(orbit.polar);
+  camera.position.set(
+    orbit.target.x+orbit.radius*sp*Math.sin(orbit.azimuth),
+    Math.max(1.2,orbit.target.y+orbit.radius*Math.cos(orbit.polar)),
+    orbit.target.z+orbit.radius*sp*Math.cos(orbit.azimuth));
+  camera.lookAt(orbit.target);
+  controls.target.copy(orbit.target);
+}
+function orbitPan(dxPx,dyPx){
+  /* 左鍵拖曳平移地面: 內容跟著游標走 */
+  const scale=orbit.radius*1.1/Math.max(innerHeight,1);
+  const fwd=new THREE.Vector3(-Math.sin(orbit.azimuth),0,-Math.cos(orbit.azimuth));
+  const right=new THREE.Vector3(Math.cos(orbit.azimuth),0,-Math.sin(orbit.azimuth));
+  orbit.target.addScaledVector(right,-dxPx*scale).addScaledVector(fwd,dyPx*scale);
+  orbitApply();
+}
+function orbitZoomAt(clientX,clientY,factor){
+  /* 朝游標縮放: 地面交點在縮放前後盡量留在游標下 */
+  const nd=new THREE.Vector2(clientX/innerWidth*2-1,-(clientY/innerHeight)*2+1);
+  const ray=new THREE.Raycaster();ray.setFromCamera(nd,camera);
+  const hit=new THREE.Vector3();
+  const plane=new THREE.Plane(new THREE.Vector3(0,1,0),-orbit.target.y);
+  const hasHit=ray.ray.intersectPlane(plane,hit);
+  const oldR=orbit.radius;
+  orbit.radius=clamp(orbit.radius*factor,3,900);
+  if(hasHit){
+    const k=1-orbit.radius/oldR;
+    orbit.target.lerp(hit,k);
+  }
+  orbitApply();
+}
 
 /* ---------- 檢視器資料（沿用現有檢視器） ---------- */
 const LABELS=[['志學樓',104,-40,19],['綜合大樓',34,6,31],['信義樓',-16,64,11],['體育館',-59,72,15],['和平樓',-82,20,16],['仁愛樓',-44,47,15],['忠孝樓',-4,4,15],['悅學樓',-107,15,22],['專科教室大樓',-92,48,15],['圖書館大樓',-23,54,15],['警衛室',71,-78,9],['校門',58,-82,6],['司令臺（鐵架臺）',42,-3,6],['操場',59,-23,4],['光華園',-52,28,6],['風雨走廊',10,-45,7]];
 const labelEls=LABELS.map(([n,x,y,z])=>{const d=document.createElement('div');d.className='lbl';d.textContent=n;document.body.appendChild(d);return{el:d,pos:B(x,y,z)};});
 let showLabels=true;
+/* 標籤遮擋測試: 被建築物擋住的標籤隱藏 (不透視顯示)。
+   模型載入後收集大型量體 mesh (建築/屋頂等) 作遮擋物, 每 150ms 輪流 raycast。 */
+let labelOccluders=[];const labelRay=new THREE.Raycaster();
+let labelOccIdx=0,labelOccTimer=0;
+function collectLabelOccluders(root){
+  labelOccluders=[];
+  const box=new THREE.Box3(),size=new THREE.Vector3();
+  root.traverse(o=>{
+    if(!o.isMesh||!o.geometry)return;
+    box.setFromObject(o);box.getSize(size);
+    if(Math.max(size.x,size.z)>8&&size.y>2.5)labelOccluders.push(o);
+  });
+}
 const VIEWS=[
 ['校門',[58,-108,3],[58,-76,4]],
 ['志學樓正面',[62,-2,5],[106,-42,9]],
@@ -554,7 +608,7 @@ function updateGame(dt){
 function setView(v){
   const cam=B(v[1][0],v[1][1],v[1][2]),tgt=B(v[2][0],v[2][1],v[2][2]);
   camera.position.copy(cam);
-  if(mode==='orbit'||mode==='menu'){controls.target.copy(tgt);controls.update();}
+  if(mode==='orbit'||mode==='menu'){controls.target.copy(tgt);orbitSyncFromCamera();orbitApply();}
   else{const d=tgt.clone().sub(cam);yaw=Math.atan2(-d.x,-d.z);
     pitch=Math.atan2(d.y,Math.hypot(d.x,d.z));}
   $('hSlider').value=clamp(cam.y,1.6,300);
@@ -574,8 +628,7 @@ function pick(e){
 /* ---------- 模式切換 ---------- */
 function setMode(m){
   const prev=mode;mode=m;resetInput();
-  controls.enabled=(m==='orbit'||m==='menu');
-  controls.autoRotate=(m==='menu');
+  controls.enabled=false;
   gun.visible=(m==='game'||m==='paused'||m==='upgrade');
   slimeGroup.visible=(m==='game'||m==='paused'||m==='over'||m==='upgrade'||m==='win');
   if(m!=='game')$('waveBanner').style.display='none';
@@ -592,6 +645,7 @@ function setMode(m){
   const inGame=(m==='game'||m==='paused'||m==='over'||m==='upgrade'||m==='win');
   $('gameHud').style.display=inGame?'flex':'none';
   $('crosshair').style.display=m==='game'?'block':'none';
+  updateLockHint();
   $('btnPause').style.display=m==='game'?'':'none';
   $('joy').style.display=(m==='walk'||(m==='game'&&IS_TOUCH))?'block':'none';
   $('btnFire').style.display=(m==='game'&&IS_TOUCH)?'block':'none';
@@ -610,9 +664,14 @@ function setMode(m){
       const f=new THREE.Vector3(-Math.sin(yaw)*Math.cos(pitch),Math.sin(pitch),-Math.cos(yaw)*Math.cos(pitch));
       controls.target.copy(camera.position).add(f.multiplyScalar(40));
     }
-    controls.update();
+    orbitSyncFromCamera();orbitApply();
   }
   if(m==='paused')$('pauseInfo').textContent='分數 '+score+'｜第 '+adv.chapter+' 章｜擊破 '+kills+' 隻｜金幣 '+adv.coins;
+}
+function updateLockHint(){
+  const locked=document.pointerLockElement===renderer.domElement;
+  document.body.classList.toggle('pointer-locked',locked);
+  $('lockHint').style.display=(mode==='game'&&locked&&!IS_TOUCH)?'block':'none';
 }
 function pauseGame(){
   if(mode!=='game')return;
@@ -640,6 +699,8 @@ addEventListener('keydown',e=>{
   unlockAudio();
   const k=e.key.toLowerCase();
   if(k==='escape'){if(mode==='game'&&!document.pointerLockElement)pauseGame();return;}
+  if(mode==='orbit'&&k==='home'){setView(VIEWS[VIEWS.length-1]);return;}
+  if(mode==='orbit'&&['pageup','pagedown','home'].includes(k))e.preventDefault();
   keys[k]=true;
   if(['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k))e.preventDefault();
 });
@@ -652,6 +713,7 @@ document.addEventListener('dblclick',e=>{
 document.addEventListener('pointerlockerror',()=>{lockFailed=true;});
 document.addEventListener('pointerlockchange',()=>{
   if(document.pointerLockElement)lockFailed=false;
+  updateLockHint();
   /* 桌面遊戲中按 Esc 離開 Pointer Lock -> 自動暫停 */
   if(!document.pointerLockElement&&mode==='game'&&!IS_TOUCH)pauseGame();
 });
@@ -660,8 +722,33 @@ document.addEventListener('mousemove',e=>{
   yaw-=e.movementX*0.0022;
   pitch=clamp(pitch-e.movementY*0.0022,-1.35,1.35);
 });
+/* 環視 Google Earth 式操作: 左鍵拖曳平移地面、右鍵/中鍵拖曳旋轉+傾斜、
+   滾輪朝游標縮放、雙擊放大 (Shift 雙擊縮小)、雙指捏合縮放。僅 orbit/menu。 */
+let orbitDrag=null;const orbitPointers=new Map();let orbitPinchD=0;
+renderer.domElement.addEventListener('contextmenu',e=>e.preventDefault());
+renderer.domElement.addEventListener('wheel',e=>{
+  if(mode!=='orbit'&&mode!=='menu')return;
+  e.preventDefault();
+  orbitZoomAt(e.clientX,e.clientY,Math.exp(e.deltaY*0.0016));
+},{passive:false});
+renderer.domElement.addEventListener('dblclick',e=>{
+  if(mode!=='orbit')return;
+  orbitZoomAt(e.clientX,e.clientY,e.shiftKey?1.9:0.52);
+});
 /* 畫布拖曳看方向（walk 一律；game 觸控右半屏 / 未鎖定滑鼠）+ 點建築 */
 renderer.domElement.addEventListener('pointerdown',e=>{
+  if(mode==='orbit'||mode==='menu'){
+    unlockAudio();
+    orbitPointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(orbitPointers.size===2){
+      const pts=[...orbitPointers.values()];
+      orbitPinchD=Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y);
+      orbitDrag=null;
+    }else{
+      orbitDrag={id:e.pointerId,button:e.button,x:e.clientX,y:e.clientY,moved:0};
+    }
+    return;
+  }
   unlockAudio();
   if(mode==='game'&&!IS_TOUCH&&!lockFailed&&document.pointerLockElement!==renderer.domElement){
     lockPointer();return;
@@ -670,6 +757,28 @@ renderer.domElement.addEventListener('pointerdown',e=>{
   if(mode==='game'&&e.pointerType==='mouse')firing=true;
 });
 addEventListener('pointermove',e=>{
+  if((mode==='orbit'||mode==='menu')&&orbitPointers.has(e.pointerId)){
+    orbitPointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(orbitPointers.size===2){
+      const pts=[...orbitPointers.values()];
+      const d=Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y);
+      if(orbitPinchD>0&&d>0)
+        orbitZoomAt((pts[0].x+pts[1].x)/2,(pts[0].y+pts[1].y)/2,orbitPinchD/d);
+      orbitPinchD=d;
+      return;
+    }
+    if(orbitDrag&&e.pointerId===orbitDrag.id){
+      const dx=e.clientX-orbitDrag.x,dy=e.clientY-orbitDrag.y;
+      orbitDrag.moved+=Math.abs(dx)+Math.abs(dy);
+      if(orbitDrag.button===2||orbitDrag.button===1){
+        orbit.azimuth-=dx*0.005;
+        orbit.polar=clamp(orbit.polar-dy*0.005,0.05,1.52);
+        orbitApply();
+      }else orbitPan(dx,dy);
+      orbitDrag.x=e.clientX;orbitDrag.y=e.clientY;
+    }
+    return;
+  }
   if(!lookDrag||e.pointerId!==lookDrag.id)return;
   const dx=e.clientX-lookDrag.x,dy=e.clientY-lookDrag.y;
   lookDrag.moved+=Math.abs(dx)+Math.abs(dy);
@@ -679,13 +788,21 @@ addEventListener('pointermove',e=>{
   lookDrag.x=e.clientX;lookDrag.y=e.clientY;
 });
 addEventListener('pointerup',e=>{
+  if(orbitPointers.has(e.pointerId)){
+    orbitPointers.delete(e.pointerId);
+    if(orbitDrag&&e.pointerId===orbitDrag.id){
+      if(mode==='orbit'&&orbitDrag.button===0&&orbitDrag.moved<6)pick(e);
+      orbitDrag=null;
+    }
+    if(orbitPointers.size<2)orbitPinchD=0;
+  }
   if(lookDrag&&e.pointerId===lookDrag.id){
     if((mode==='orbit'||mode==='walk')&&lookDrag.moved<6)pick(e);
     lookDrag=null;
   }
   if(e.pointerType==='mouse')firing=false;
 });
-addEventListener('pointercancel',()=>{lookDrag=null;firing=false;});
+addEventListener('pointercancel',e=>{lookDrag=null;firing=false;orbitPointers.delete(e.pointerId);orbitDrag=null;orbitPinchD=0;});
 /* 虛擬搖桿 */
 const joyEl=$('joy');let joyId=null;
 joyEl.addEventListener('pointerdown',e=>{
@@ -726,6 +843,10 @@ $('mOrbit').onclick=()=>{clickSfx();if(mode==='game')pauseGame();setMode('orbit'
 $('mWalk').onclick=()=>{clickSfx();if(mode==='game')pauseGame();setMode('walk');};
 $('btnPause').onclick=()=>{clickSfx();pauseGame();};
 $('btnResume').onclick=()=>{clickSfx();resumeGame();};
+$('btnPauseOrbit').onclick=()=>{clickSfx();setMode('orbit');};
+$('btnPauseWalk').onclick=()=>{clickSfx();setMode('walk');};
+$('btnPauseMute').onclick=e=>{clickSfx();$('btnMute').click();
+  e.target.textContent=$('btnMute').textContent;};
 $('btnRestart1').onclick=()=>{clickSfx();startGame();lockPointer();};
 $('btnRestart2').onclick=()=>{clickSfx();startGame();lockPointer();};
 $('btnQuitToViewer').onclick=()=>{clickSfx();runActive=false;clearSlimes();setMode('orbit');};
@@ -734,7 +855,13 @@ $('btnLabel').onclick=e=>{showLabels=!showLabels;e.target.classList.toggle('on',
 $('btnMute').onclick=e=>{unlockAudio();muted=!muted;
   if(masterGain)masterGain.gain.value=muted?0:0.5;
   e.target.textContent=muted?'音樂/音效：關':'音樂/音效：開';};
-$('hSlider').addEventListener('input',e=>{camera.position.y=parseFloat(e.target.value);});
+$('hSlider').addEventListener('input',e=>{
+  const v=parseFloat(e.target.value);
+  if(mode==='orbit'||mode==='menu'){
+    orbit.radius=clamp((v-orbit.target.y)/Math.max(Math.cos(orbit.polar),0.08),3,900);
+    orbitApply();
+  }else camera.position.y=v;
+});
 
 /* ---------- 載入模型與碰撞 ---------- */
 function b64buf(b){const s=atob(b),u=new Uint8Array(s.length);
@@ -750,6 +877,7 @@ function placeWalkAtGate(){
 }
 function onModelLoaded(gltf){
   scene.add(gltf.scene);
+  collectLabelOccluders(gltf.scene);
   $('loading').style.display='none';
   const hv=parseInt((location.hash.match(/view=(\d+)/)||[])[1]);
   if(location.hash.includes('game')){startGame();}
@@ -781,7 +909,25 @@ const clock=new THREE.Clock();
 function animate(){
   requestAnimationFrame(animate);
   const dt=Math.min(clock.getDelta(),0.05);
-  if(mode==='orbit'||mode==='menu'||mode==='over')controls.update();
+  if(mode==='orbit'||mode==='menu'){
+    if(mode==='menu')orbit.azimuth+=dt*0.05; /* 選單緩慢環繞 */
+    if(mode==='orbit'){
+      const panSp=orbit.radius*0.55*dt;
+      const fwd=new THREE.Vector3(-Math.sin(orbit.azimuth),0,-Math.cos(orbit.azimuth));
+      const right=new THREE.Vector3(Math.cos(orbit.azimuth),0,-Math.sin(orbit.azimuth));
+      if(keys['w']||keys['arrowup'])orbit.target.addScaledVector(fwd,panSp);
+      if(keys['s']||keys['arrowdown'])orbit.target.addScaledVector(fwd,-panSp);
+      if(keys['a']||keys['arrowleft'])orbit.target.addScaledVector(right,-panSp);
+      if(keys['d']||keys['arrowright'])orbit.target.addScaledVector(right,panSp);
+      if(keys['q'])orbit.azimuth+=dt*1.4;
+      if(keys['e'])orbit.azimuth-=dt*1.4;
+      if(keys['+']||keys['='])orbit.radius*=Math.pow(0.35,dt);
+      if(keys['-']||keys['_'])orbit.radius*=Math.pow(2.8,dt);
+      if(keys['pageup']||keys['r'])orbit.polar-=dt*0.9;
+      if(keys['pagedown']||keys['f'])orbit.polar+=dt*0.9;
+    }
+    orbitApply();
+  }
   else if(mode==='walk'){
     camera.rotation.order='YXZ';camera.rotation.y=yaw;camera.rotation.x=pitch;camera.rotation.z=0;
     const sp=parseFloat($('spd').value)*dt;
@@ -802,10 +948,23 @@ function animate(){
   updateParticles(dt);updateTracers(dt);
   $('hVal').textContent=camera.position.y.toFixed(1);
   const labelsOn=showLabels&&(mode==='orbit'||mode==='walk');
+  /* 遮擋測試分攤: 每 150ms 測 4 個標籤, 相機到標籤之間有建築量體就隱藏 */
+  labelOccTimer+=dt;
+  if(labelsOn&&labelOccluders.length&&labelOccTimer>0.15){
+    labelOccTimer=0;
+    for(let n=0;n<4;n++){
+      const L=labelEls[labelOccIdx++%labelEls.length];
+      const dir=L.pos.clone().sub(camera.position);
+      const dist=dir.length();
+      labelRay.set(camera.position,dir.normalize());
+      labelRay.far=dist-2.5; /* 標籤在本棟屋頂上方, 末段不算遮擋 */
+      L.occluded=labelRay.intersectObjects(labelOccluders,false).length>0;
+    }
+  }
   for(const L of labelEls){
     if(!labelsOn){L.el.style.display='none';continue;}
     const p=L.pos.clone().project(camera);
-    if(p.z>1||p.x<-1||p.x>1||p.y<-1||p.y>1){L.el.style.display='none';continue;}
+    if(p.z>1||p.x<-1||p.x>1||p.y<-1||p.y>1||L.occluded){L.el.style.display='none';continue;}
     L.el.style.display='block';
     L.el.style.left=((p.x*0.5+0.5)*innerWidth)+'px';
     L.el.style.top=((-p.y*0.5+0.5)*innerHeight)+'px';
@@ -824,6 +983,11 @@ window.__game={get mode(){return mode;},startGame:startGame,setMode:setMode,
   get score(){return score;},get wave(){return wave;},
   makeSlime:makeSlime,shoot:shoot,collideCircle:collideCircle,
   setYawPitch:(y,p)=>{yaw=y;pitch=p;},
+  get labelOccluders(){return labelOccluders.length;},
+  get labelsOccluded(){return labelEls.map(L=>!!L.occluded);},
+  pauseGame:pauseGame,resumeGame:resumeGame,
+  get orbit(){return{target:orbit.target.toArray(),radius:orbit.radius,azimuth:orbit.azimuth,polar:orbit.polar};},
+  orbitZoomAt:orbitZoomAt,orbitPan:orbitPan,
   setFiring:v=>{firing=v;}};
 
 /* ================= 冒險模式：寶箱 / 任務 / 闖關 / Boss / 音樂 / 成長 ================= */

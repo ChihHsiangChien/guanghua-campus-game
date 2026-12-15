@@ -19,8 +19,8 @@
   <button id="mWalk" class="on">走入校園</button>
   <button id="btnLabel" class="on">建築標籤</button>
   <button id="btnMute">音樂/音效：開</button>
-  <button id="btnPause" style="display:none">暫停</button>
-  <span id="barHint">環視：拖曳旋轉、雙指/滾輪縮放｜走入：拖曳看方向、WASD/搖桿移動、Q/E升降</span>
+  <button id="btnPause" style="display:none">暫停（Esc）</button>
+  <span id="barHint">環視：左鍵拖曳平移、右鍵拖曳旋轉傾斜、滾輪朝游標縮放、雙擊放大｜WASD/方向鍵平移、Q/E旋轉、R/F傾斜、+/-縮放、Home回預設｜走入：拖曳看方向、WASD移動、Q/E升降</span>
 </div>
 
 <!-- 檢視模式 HUD -->
@@ -38,6 +38,7 @@
   <div id="scoreBox">分數 <b id="score">0</b>｜金幣 <b id="coins">0</b><br>第 <b id="chapter">1</b> 章｜敵人 <b id="remain">0</b>｜擊破 <b id="kills">0</b><br>等級 <b id="plevel">1</b> <span id="xpWrap"><span id="xpBar"></span></span> <span id="buffs"></span></div>
 </div>
 <div id="crosshair" style="display:none"><span></span></div>
+<div id="lockHint" style="display:none">滑鼠已鎖定（移動看方向、左鍵射擊）｜<b>按 Esc 解除滑鼠鎖定</b>，即可點按鈕／暫停選單</div>
 <div id="hitmark" style="display:none">✕</div>
 <div id="waveBanner" style="display:none"></div>
 <div id="dmgFlash"></div>
@@ -55,7 +56,7 @@
     <h1>光華國中<br>史萊姆大作戰</h1>
     <p class="sub">冒險模式：接任務、開寶箱、闖三關，擊敗操場上的史萊姆王！</p>
     <div class="howto">
-      <p><b>桌面：</b>滑鼠看方向（點擊鎖定）、WASD 移動、Shift 奔跑、按住左鍵射擊、<b>E 開寶箱</b>、Esc 暫停</p>
+      <p><b>桌面：</b>滑鼠看方向（點擊畫面鎖定）、WASD 移動、Shift 奔跑、按住左鍵射擊、<b>E 開寶箱</b>；<b>按 Esc 解除滑鼠鎖定</b>即可點按鈕並開啟暫停選單，點「繼續遊戲」重新鎖定</p>
       <p><b>手機 / iPad：</b>左搖桿移動、右半屏拖曳看方向、長按「射擊」連射、靠近寶箱點「開啟寶箱」</p>
       <p><b>冒險：</b>跟著任務光柱走，完成三章任務；開寶箱得補血/加速/連射/護盾/金幣，收集金色校園徽章，升級三選一強化。</p>
       <p><b>史萊姆：</b><span class="dot" style="background:#4ade80"></span>綠小快但脆弱
@@ -78,7 +79,13 @@
   <div class="panel">
     <h1>暫停</h1>
     <p class="sub" id="pauseInfo"></p>
-    <button id="btnResume" class="bigBtn">繼續遊戲</button>
+    <p class="sub">滑鼠已解除鎖定，按鈕都可以點了。點「繼續遊戲」會重新鎖定滑鼠。</p>
+    <button id="btnResume" class="bigBtn">繼續遊戲（重新鎖定滑鼠）</button>
+    <div class="rowBtns">
+      <button id="btnPauseOrbit">環視模式</button>
+      <button id="btnPauseWalk">走入校園</button>
+      <button id="btnPauseMute">音樂/音效：開</button>
+    </div>
     <div class="rowBtns">
       <button id="btnRestart1">重新開始</button>
       <button id="btnQuitToViewer">回檢視模式</button>
