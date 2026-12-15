@@ -99,7 +99,7 @@
 頂部列只留走入/環視/遊戲選單/標籤/靜音；全部模式收納在右側抽屜選單
 （檢視校園/冒險戰鬥/飛行競速/探索休閒分組卡片，目前模式亮起，Esc/點外面關閉）。
 模式與 hash：walk、orbit、game（史萊姆）、musou（赤霞關）、fpv（穿越機含投彈）、
-cs（校園特勤戰術射擊）、tower（塔防守三校門）、zombie（夜晚殭屍 6 波到天亮）、
+cs（校園漆彈溫和對抗：彩色漆漬、命中出局休息、無死亡）、tower（塔防守三校門）、zombie（夜晚殭屍 6 波到天亮）、
 parkour（屋頂跑酷）、kart（操場卡丁車）、orient（定向越野答生物題）、hide（躲貓貓）。
 各模式邏輯分檔：game.js / musou.js / fpv.js / cs.js / defense.js（塔防+殭屍）/
 race.js（跑酷+卡丁）/ explore.js（定向+躲貓貓），介面皆 enter(ctx)/exit/update(dt)，

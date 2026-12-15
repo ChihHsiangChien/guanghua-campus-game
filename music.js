@@ -641,15 +641,15 @@
       }
     },
 
-    /* cs: tactical low end. Sub pulse, military snare figures and a
-       single sparse piano note per bar. D minor. */
+    /* cs (paintball): bright sporty groove. Major-key bass bounce,
+       light backbeat and a cheerful sparse piano note per bar. */
     cs: {
-      bpm: 100,
+      bpm: 112,
       stepsPerBeat: 4,
       pattern: function (s, t, out) {
         var bar = Math.floor(s / 16) % 4;
         var inBar = s % 16;
-        var roots = [38, 38, 34, 36]; // D2 D2 Bb1 C2
+        var roots = [43, 48, 45, 41]; // G2 C3 A2 F2
         if (inBar % 2 === 0) {
           tone(out, {
             midi: roots[bar], time: t, dur: 0.22, type: 'sine',
@@ -661,14 +661,14 @@
           });
         }
         if (inBar === 0 || inBar === 10) kick(out, t, 0.24, 100);
-        // Marching snare: backbeat plus short ruffs before it.
+        // Sporty backbeat plus light offbeat pops.
         if (inBar === 4 || inBar === 12) snare(out, t, 0.15);
         if (inBar === 3 || inBar === 11 || inBar === 15) {
           snare(out, t, 0.045);
         }
         if (inBar % 4 === 2) hihat(out, t, 0.025);
-        // One lonely piano note per bar, high and quiet.
-        var sparse = [74, 0, 69, 65];
+        // One cheerful piano note per bar, high and quiet.
+        var sparse = [79, 0, 76, 72];
         if (inBar === 8 && sparse[bar]) {
           piano(out, sparse[bar], t, 1.4, 0.07);
         }

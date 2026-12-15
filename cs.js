@@ -1,5 +1,6 @@
-/* 校園特勤：原創戰術射擊模式（第一人稱，玩家＋2 名 AI 隊友 vs 5 名敵方 AI）。
-   不使用任何既有射擊遊戲的商標、名稱或素材；人形、武器、掩體、音效皆程序生成。
+/* 校園漆彈：溫和漆彈對抗模式（第一人稱，玩家＋2 名 AI 隊友 vs 5 名紅隊 AI）。
+   不使用任何既有遊戲的商標、名稱或素材；人形、漆彈槍、掩體、音效皆程序生成。
+   命中只會留下彩色漆漬並出局休息，沒有死亡、倒地或血腥表現。
    介面契約：window.CsMode {enter(ctx)/exit()/update(dt)/active/debug{state,start,forceWin,forceLose}}
    ctx={scene,camera,renderer,getSegments:()=>[[x1,y1,x2,y2]...],
         collideWorld:(threeVector3,r)=>就地推擠,setMode:(m)=>{}}
@@ -49,11 +50,11 @@ let navEdges=[];
 
 /* ---------- 武器 ---------- */
 const WEAPONS={
-  rifle:{name:'步槍',auto:true,dmg:26,headMul:2.2,rate:0.1,mag:30,reserve:90,
+  rifle:{name:'連發漆彈槍',auto:true,dmg:26,headMul:1,rate:0.1,mag:30,reserve:90,
     reload:1.6,spread:0.009,bloom:0.011,speedMul:1,price:1800,refill:300},
-  pistol:{name:'手槍',auto:false,dmg:18,headMul:2.4,rate:0.24,mag:12,reserve:48,
+  pistol:{name:'輕型漆彈槍',auto:false,dmg:18,headMul:1,rate:0.24,mag:12,reserve:48,
     reload:1.1,spread:0.006,bloom:0.008,speedMul:1.04,price:0,refill:0},
-  sniper:{name:'狙擊槍',auto:false,dmg:112,headMul:1.6,rate:1.05,mag:5,reserve:15,
+  sniper:{name:'長距離漆彈槍',auto:false,dmg:60,headMul:1,rate:1.05,mag:5,reserve:15,
     reload:2.4,spread:0.032,bloom:0.02,speedMul:0.94,price:3200,refill:500}
 };
 const WIN_SCORE=5;
@@ -75,6 +76,10 @@ const P={x:58,y:-78,z:0,vz:0,vx:0,vy:0,yaw:0,pitch:0,hp:100,armor:0,dead:false,
   grenades:1,fireCd:0,reloadT:0,bloom:0,recoil:0,bob:0,stepAcc:0,moving:0,sprinting:false,
   spectate:-1,landT:0};
 let agents=[],coverPts=[],grenades=[],objectiveMesh=null,spawnDiscs=[];
+let paintSplats=[],splatCursor=0;
+const PAINT_BLUE=[0x06b6d4,0x3b82f6,0xfacc15,0x22c55e];
+const PAINT_RED=[0xec4899,0xf97316,0xa855f7,0xef4444];
+const paintColor=team=>(team==='enemy'?PAINT_RED:PAINT_BLUE)[Math.floor(Math.random()*4)];
 let ui={},rootEl=null;
 
 /* ---------- 音效（WebAudio 合成，低音量） ---------- */
@@ -101,19 +106,22 @@ const Sfx={ctx:null,master:null,noiseBuf:null,
     g.gain.exponentialRampToValueAtTime(0.001,t+dur);
     s.connect(f);f.connect(g);g.connect(this.master);s.start(t);s.stop(t+dur+0.02);},
   shot(kind,vol){vol=vol==null?1:vol;if(vol<=0.02)return;
-    if(kind==='sniper'){this.noise(0.42,700,0.5*vol);this.tone(120,38,0.4,'triangle',0.4*vol);}
-    else if(kind==='pistol'){this.noise(0.1,2600,0.3*vol,'bandpass');this.tone(220,70,0.09,'square',0.12*vol);}
-    else{this.noise(0.13,1400,0.34*vol,'bandpass');this.tone(160,55,0.11,'triangle',0.2*vol);}},
+    /* 漆彈槍「啵」聲：短促氣壓彈出，不是槍聲 */
+    const base=kind==='sniper'?340:kind==='pistol'?620:500;
+    this.tone(base,base*0.42,0.09,'sine',0.22*vol);
+    this.noise(0.05,1800,0.1*vol,'bandpass');},
+  splat(vol){vol=vol==null?1:vol;this.tone(300,90,0.12,'sine',0.16*vol);
+    this.noise(0.09,900,0.1*vol,'lowpass');},
   reload(){this.noise(0.05,1800,0.12,'bandpass');this.noise(0.05,1200,0.14,'bandpass',0.28);
     this.noise(0.06,2200,0.16,'bandpass',0.55);},
   empty(){this.noise(0.04,2400,0.1,'bandpass');},
   step(run){this.noise(0.07,320,run?0.1:0.06);},
-  hit(kill){this.tone(kill?1560:1180,kill?1560:1180,0.06,'square',0.08);
-    if(kill)this.tone(1960,1960,0.09,'square',0.08,0.07);},
-  hurt(){this.tone(180,90,0.16,'sawtooth',0.14);this.noise(0.1,500,0.12);},
+  hit(out){this.tone(out?1046:880,out?1318:880,0.09,'sine',0.1);
+    if(out)this.tone(1568,1568,0.12,'sine',0.1,0.08);},
+  hurt(){this.tone(520,260,0.14,'sine',0.13);this.noise(0.08,1000,0.08,'lowpass');},
   buy(){this.tone(880,880,0.07,'sine',0.12);this.tone(1320,1320,0.1,'sine',0.12,0.07);},
   denied(){this.tone(220,180,0.14,'square',0.08);},
-  boom(vol){this.noise(0.65,220,0.65*(vol||1));this.tone(90,30,0.6,'sine',0.5*(vol||1));},
+  boom(vol){/* 水球潑濺聲 */this.noise(0.4,700,0.3*(vol||1),'lowpass');this.tone(260,70,0.35,'sine',0.22*(vol||1));this.noise(0.25,1600,0.1*(vol||1),'bandpass',0.05);},
   throwG(){this.noise(0.16,900,0.08,'bandpass');},
   scope(){this.noise(0.04,3000,0.07,'bandpass');},
   round(win){const seq=win?[523,659,784,1046]:[392,330,262,196];
@@ -262,10 +270,17 @@ function buildPools(){
   const pts=new THREE.Points(pGeo,new THREE.PointsMaterial({size:0.3,
     map:new THREE.CanvasTexture(cv),vertexColors:true,transparent:true,depthWrite:false}));
   pts.frustumCulled=false;group.add(pts);
+  paintSplats=[];splatCursor=0;
+  for(let i=0;i<140;i++){
+    const sm=new THREE.Mesh(new THREE.CircleGeometry(0.15,9),
+      new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:0.92,
+        depthWrite:false,side:THREE.DoubleSide}));
+    sm.visible=false;sm.renderOrder=3;group.add(sm);paintSplats.push(sm);
+  }
   grenades=[];
   for(let i=0;i<4;i++){
-    const m=new THREE.Mesh(new THREE.SphereGeometry(0.11,10,8),
-      new THREE.MeshStandardMaterial({color:0x3f6212,roughness:0.5}));
+    const m=new THREE.Mesh(new THREE.SphereGeometry(0.14,12,10),
+      new THREE.MeshStandardMaterial({color:0x38bdf8,roughness:0.25}));
     m.visible=false;group.add(m);
     grenades.push({mesh:m,active:false,x:0,y:0,z:0,vx:0,vy:0,vz:0,fuse:0,fromPlayer:true});
   }
@@ -293,6 +308,45 @@ function burst(bx,by,h,colorHex,count,speed){
     pLife[i]=0.45+Math.random()*0.5;
   }
 }
+function spawnPaintSplat(bx,by,h,colorHex,faceX,faceY,scale){
+  if(!paintSplats.length)return;
+  const m=paintSplats[splatCursor];splatCursor=(splatCursor+1)%paintSplats.length;
+  m.material.color.setHex(colorHex);
+  const sc=(scale||1)*(0.65+Math.random()*0.7);
+  m.scale.set(sc,sc*(0.7+Math.random()*0.5),1);
+  m.rotation.z=Math.random()*Math.PI*2;
+  if(h<=0.09){ /* 地面漆漬平貼 */
+    m.position.copy(B(bx,by,0.045));m.rotation.set(-Math.PI/2,0,Math.random()*Math.PI*2);
+  }else{
+    const fx=faceX==null?bx:faceX,fy=faceY==null?by:faceY;
+    const dx=fx-bx,dy=fy-by,dl=Math.hypot(dx,dy)||1;
+    m.position.copy(B(bx+dx/dl*0.06,by+dy/dl*0.06,h));
+    m.lookAt(B(fx,fy,h));
+  }
+  m.visible=true;
+}
+function addBodySplat(a,colorHex){
+  const d=new THREE.Mesh(new THREE.CircleGeometry(0.07+Math.random()*0.05,9),
+    new THREE.MeshBasicMaterial({color:colorHex,transparent:true,opacity:0.95,
+      depthWrite:false,side:THREE.DoubleSide}));
+  d.position.set(rand(-0.2,0.2),rand(1.02,1.52),-0.185);
+  d.rotation.z=Math.random()*Math.PI*2;d.renderOrder=3;
+  a.model.upper.add(d);a.splats.push(d);
+  const d2=d.clone();d2.position.z=0.185;d2.rotation.y=Math.PI;
+  a.model.upper.add(d2);a.splats.push(d2);
+}
+function addDecorSplats(){
+  /* 掩體上先噴幾處彩色漆漬，營造漆彈場 */
+  CRATES.slice(0,18).forEach((c,i)=>{
+    spawnPaintSplat(c[0]+rand(-0.4,0.4),c[1]-c[3]/2-0.02,rand(0.4,c[4]*0.85),
+      (i%2?PAINT_RED:PAINT_BLUE)[i%4],c[0],c[1]-6,1.1);
+  });
+}
+function clearPaint(){
+  paintSplats.forEach(m=>{m.visible=false;});
+  agents.forEach(a=>{a.splats.forEach(d=>{if(d.parent)d.parent.remove(d);
+    d.geometry.dispose();d.material.dispose();});a.splats=[];});
+}
 function updatePools(dt){
   for(const t of tracers){
     if(t.life<=0)continue;t.life-=dt;
@@ -313,7 +367,7 @@ function updatePools(dt){
   if(muzzleLight)muzzleLight.intensity=Math.max(0,muzzleLight.intensity-dt*26);
 }
 
-/* ---------- 程序特勤人形 ---------- */
+/* ---------- 程序漆彈選手人形（彩色運動服＋護目鏡） ---------- */
 function mat(color,rough){return new THREE.MeshStandardMaterial({color:color,
   roughness:rough==null?0.75:rough});}
 function box(w,h,d,color,x,y,z){
@@ -333,15 +387,15 @@ function nameSprite(text,color){
 }
 function buildAgentModel(team,name){
   const ally=team==='ally';
-  const uniform=ally?0x155e75:0x7c2d12,vest=ally?0x0e7490:0xc2410c,
-        helmet=ally?0x164e63:0x431407,pants=ally?0x334155:0x44403c;
+  const uniform=ally?0x06b6d4:0xec4899,vest=ally?0xfacc15:0xf97316,
+        cap=ally?0x0284c7:0xdb2777,pants=ally?0x1d4ed8:0x7c3aed;
   const root=new THREE.Group(),tilt=new THREE.Group();root.add(tilt);
   /* 腿（髖部樞紐） */
   const legs=[];
   [-0.14,0.14].forEach(x=>{
     const hip=new THREE.Group();hip.position.set(x,0.95,0);
     hip.add(box(0.19,0.88,0.22,pants,0,-0.44,0));
-    hip.add(box(0.2,0.12,0.32,0x1c1917,0,-0.9,-0.05)); /* 靴 */
+    hip.add(box(0.2,0.12,0.32,0xf8fafc,0,-0.9,-0.05)); /* 運動鞋 */
     tilt.add(hip);legs.push(hip);
   });
   const upper=new THREE.Group();tilt.add(upper);
@@ -349,18 +403,18 @@ function buildAgentModel(team,name){
   const torso=new THREE.Mesh(new THREE.BoxGeometry(0.56,0.68,0.34),torsoMat);
   torso.position.y=1.28;upper.add(torso);                       /* 背心 */
   upper.add(box(0.58,0.16,0.36,uniform,0,0.98,0));             /* 腰帶 */
-  [-0.16,0,0.16].forEach(x=>upper.add(box(0.12,0.18,0.06,0x1f2937,x,1.22,-0.2))); /* 彈匣袋 */
-  upper.add(box(0.4,0.3,0.1,uniform,0,1.34,0.22));             /* 背包 */
+  [-0.16,0,0.16].forEach((x,i)=>upper.add(box(0.12,0.18,0.06,[0x22c55e,0x3b82f6,0xec4899][i],x,1.22,-0.2))); /* 漆彈罐 */
+  upper.add(box(0.4,0.3,0.1,ally?0x22c55e:0xa855f7,0,1.34,0.22)); /* 彩色背包 */
   const headMat=mat(0xe8b48c,0.65);
   const head=new THREE.Mesh(new THREE.SphereGeometry(0.21,14,12),headMat);
   head.position.y=1.82;upper.add(head);
   const helm=new THREE.Mesh(new THREE.SphereGeometry(0.25,14,10,0,Math.PI*2,0,Math.PI*0.55),
-    mat(helmet,0.45));
-  helm.position.y=1.87;upper.add(helm);                        /* 頭盔 */
-  const brim=new THREE.Mesh(new THREE.CylinderGeometry(0.27,0.27,0.05,14),mat(helmet,0.45));
-  brim.position.y=1.9;upper.add(brim);
-  upper.add(box(0.3,0.09,0.05,0x111827,0,1.83,-0.19));         /* 護目鏡 */
-  upper.add(box(0.34,0.14,0.05,vest,0,1.66,-0.16));            /* 面罩/領口 */
+    mat(cap,0.6));
+  helm.position.y=1.87;upper.add(helm);                        /* 運動帽 */
+  upper.add(box(0.3,0.04,0.2,cap,0,1.92,-0.28));               /* 帽簷 */
+  upper.add(box(0.36,0.13,0.06,ally?0xfacc15:0x22d3ee,0,1.83,-0.19)); /* 彩色護目鏡框 */
+  upper.add(box(0.3,0.08,0.03,0x164e63,0,1.83,-0.225));        /* 護目鏡片 */
+  upper.add(box(0.34,0.14,0.05,vest,0,1.66,-0.16));            /* 防護背心領口 */
   /* 手臂（肩樞紐） */
   const arms=[];
   [-0.36,0.36].forEach((x,i)=>{
@@ -370,18 +424,20 @@ function buildAgentModel(team,name){
     sh.rotation.x=i===1?1.3:1.05;sh.rotation.z=i===1?-0.15:0.35;
     upper.add(sh);arms.push(sh);
   });
-  /* 槍（朝 -Z） */
+  /* 漆彈槍（朝 -Z，彩色槍身＋上方料斗） */
   const gun=new THREE.Group();gun.position.set(0.2,1.42,-0.34);
-  gun.add(box(0.07,0.11,0.62,0x1f2937,0,0,-0.18));
-  const barrel=new THREE.Mesh(new THREE.CylinderGeometry(0.022,0.022,0.34,8),mat(0x111827,0.4));
-  barrel.rotation.x=Math.PI/2;barrel.position.set(0,0.03,-0.62);gun.add(barrel);
-  gun.add(box(0.05,0.16,0.07,0x374151,0,-0.13,-0.22));
-  gun.add(box(0.04,0.07,0.16,0x111827,0,0.1,-0.2));
+  gun.add(box(0.08,0.12,0.5,ally?0x0284c7:0xdb2777,0,0,-0.14));
+  const barrel=new THREE.Mesh(new THREE.CylinderGeometry(0.03,0.03,0.3,8),mat(0xfacc15,0.4));
+  barrel.rotation.x=Math.PI/2;barrel.position.set(0,0.03,-0.52);gun.add(barrel);
+  gun.add(box(0.05,0.16,0.07,0x334155,0,-0.13,-0.18));
+  const hopper=new THREE.Mesh(new THREE.SphereGeometry(0.13,12,10),
+    mat(ally?0xfacc15:0x22d3ee,0.35));
+  hopper.scale.set(1,0.85,1.25);hopper.position.set(0,0.17,-0.12);gun.add(hopper);
   upper.add(gun);
   const flash=new THREE.Mesh(new THREE.SphereGeometry(0.11,8,6),
-    new THREE.MeshBasicMaterial({color:0xffc845,transparent:true,opacity:0.95,
+    new THREE.MeshBasicMaterial({color:ally?0x22d3ee:0xec4899,transparent:true,opacity:0.8,
       blending:THREE.AdditiveBlending,depthWrite:false}));
-  flash.position.set(0.2,1.45,-1.15);flash.visible=false;upper.add(flash);
+  flash.position.set(0.2,1.45,-0.95);flash.visible=false;upper.add(flash);
   const label=nameSprite(name,ally?'#22d3ee':'#fb923c');
   label.position.y=2.32;root.add(label);
   const hpBg=new THREE.Mesh(new THREE.PlaneGeometry(0.9,0.11),
@@ -401,7 +457,7 @@ function makeAgent(team,name,x,y,heading,route){
     target:null,lastSeen:null,perceptT:Math.random()*0.15,fireT:rand(0.4,1),
     cycleT:0,cyclePhase:'hide',cover:null,peekX:x,peekY:y,retreatT:0,advanceT:rand(14,26),
     crouchAmt:0,walkPhase:Math.random()*6,speedNow:0,flashT:0,deathT:0,shotAgo:99,
-    stuckT:0,lastX:x,lastY:y,repathT:0,model:model,homeX:x,homeY:y};
+    stuckT:0,lastX:x,lastY:y,repathT:0,model:model,homeX:x,homeY:y,splats:[],outT:0,rested:false};
   agents.push(a);syncAgentModel(a,0);return a;
 }
 function syncAgentModel(a,dt){
@@ -419,9 +475,15 @@ function syncAgentModel(a,dt){
   m.arms[0].rotation.x=aiming?1.05:1.05+ (moving?-sw*0.5:0);
   m.arms[1].rotation.x=aiming?1.32:1.3+(moving?sw*0.3:0);
   if(!a.alive){
+    /* 出局：舉雙手示意，稍後到休息區坐下，不倒地 */
     a.deathT=Math.min(1,a.deathT+dt*2.4);
-    m.tilt.rotation.x=-1.5*a.deathT;m.tilt.position.y=0.12*a.deathT;
-    m.label.visible=false;m.hpBg.visible=false;m.hpFg.visible=false;
+    m.tilt.rotation.x=0;m.tilt.position.y=0;
+    m.arms[0].rotation.x=lerp(m.arms[0].rotation.x,2.85,Math.min(1,dt*8+0.2));
+    m.arms[1].rotation.x=lerp(m.arms[1].rotation.x,2.85,Math.min(1,dt*8+0.2));
+    m.arms[0].rotation.z=0.45;m.arms[1].rotation.z=-0.45;
+    m.label.visible=true;m.hpBg.visible=false;m.hpFg.visible=false;
+    if(a.rested){m.upper.position.y=-0.5;m.legs[0].rotation.x=1.35;m.legs[1].rotation.x=1.35;
+      m.arms[0].rotation.x=0.4;m.arms[1].rotation.x=0.4;}
   }else{
     m.tilt.rotation.x=0;m.tilt.position.y=0;
     m.label.visible=true;m.hpBg.visible=true;m.hpFg.visible=true;
@@ -431,7 +493,7 @@ function syncAgentModel(a,dt){
     if(camera){m.hpBg.lookAt(camera.position);m.hpFg.lookAt(camera.position);}
   }
   if(a.flashT>0){a.flashT-=dt;
-    m.torsoMat.emissive.setHex(0x7f1d1d);m.headMat.emissive.setHex(0x7f1d1d);
+    m.torsoMat.emissive.setHex(0x713f12);m.headMat.emissive.setHex(0x713f12);
   }else{m.torsoMat.emissive.setHex(0x000000);m.headMat.emissive.setHex(0x000000);}
   if(m.flash.visible&&a.flashT<0.02)m.flash.visible=false;
 }
@@ -460,6 +522,7 @@ function buildWorld(){
     [[c[0],c[1]-hd-0.75],[c[0],c[1]+hd+0.75],[c[0]-hw-0.75,c[1]],[c[0]+hw+0.75,c[1]]]
       .forEach(p=>coverPts.push({x:p[0],y:p[1],cx:c[0],cy:c[1],tall:c[4]>1.8}));
   });
+  addDecorSplats();
   /* 守點光圈＋光柱 */
   objectiveMesh=new THREE.Group();
   const ring=new THREE.Mesh(new THREE.TorusGeometry(OBJECTIVE.r,0.14,8,48),
@@ -498,13 +561,13 @@ function buildWorld(){
     [[-68,28],[-92,24],[-70,10],[-52,28]]
   ];
   for(let i=0;i<5;i++)
-    makeAgent('enemy','敵方 '+(i+1),routes[i][0][0],routes[i][0][1],-Math.PI/2,routes[i]);
+    makeAgent('enemy','紅隊 '+(i+1),routes[i][0][0],routes[i][0][1],-Math.PI/2,routes[i]);
 }
 function buildViewGuns(){
   gunGroup=new THREE.Group();group.add(gunGroup);
   viewGuns={};
-  const dark=0x1f2937,mid=0x374151;
-  /* 步槍 */
+  const dark=0x0284c7,mid=0xfacc15;
+  /* 連發漆彈槍 */
   let g=new THREE.Group();
   g.add(box(0.055,0.09,0.52,dark,0,0,-0.16));
   g.add(box(0.045,0.07,0.3,mid,0,0.01,-0.52));
@@ -513,22 +576,25 @@ function buildViewGuns(){
   g.add(box(0.04,0.15,0.06,mid,0,-0.11,-0.28));g.children[g.children.length-1].rotation.x=0.25;
   g.add(box(0.045,0.13,0.06,dark,0,-0.1,0.02));g.children[g.children.length-1].rotation.x=0.4;
   g.add(box(0.05,0.08,0.2,dark,0,-0.01,0.2));
-  g.add(box(0.03,0.06,0.12,0x111827,0,0.085,-0.18));
+  g.add(box(0.03,0.06,0.12,0x334155,0,0.085,-0.18));
+  const hop1=new THREE.Mesh(new THREE.SphereGeometry(0.075,12,10),mat(0xec4899,0.35));hop1.scale.set(1,0.85,1.3);hop1.position.set(0,0.11,-0.3);g.add(hop1);
   g.add(box(0.05,0.05,0.1,0x0e7490,0,0.02,-0.44));
   gunGroup.add(g);viewGuns.rifle=g;
-  /* 手槍 */
+  /* 輕型漆彈槍 */
   g=new THREE.Group();
   g.add(box(0.045,0.06,0.24,dark,0,0.02,-0.1));
   g.add(box(0.04,0.05,0.1,mid,0,-0.02,-0.05));
   g.add(box(0.045,0.15,0.06,dark,0,-0.1,0.03));g.children[g.children.length-1].rotation.x=0.35;
   g.add(box(0.012,0.035,0.02,0xfacc15,0,0.07,-0.2));
+  const hop2=new THREE.Mesh(new THREE.SphereGeometry(0.038,12,10),mat(0x22c55e,0.35));hop2.position.set(0,0.09,-0.08);g.add(hop2);
   gunGroup.add(g);viewGuns.pistol=g;
-  /* 狙擊槍 */
+  /* 長距離漆彈槍 */
   g=new THREE.Group();
   g.add(box(0.05,0.08,0.66,dark,0,0,-0.2));
   const sb=new THREE.Mesh(new THREE.CylinderGeometry(0.016,0.016,0.5,8),mat(0x111827,0.35));
   sb.rotation.x=Math.PI/2;sb.position.set(0,0.025,-0.72);g.add(sb);
-  const scope=new THREE.Mesh(new THREE.CylinderGeometry(0.032,0.032,0.24,12),mat(0x111827,0.3));
+  const scope=new THREE.Mesh(new THREE.CylinderGeometry(0.032,0.032,0.24,12),mat(0x7c3aed,0.3));
+  const hop3=new THREE.Mesh(new THREE.SphereGeometry(0.07,12,10),mat(0xf97316,0.35));hop3.scale.set(1,0.85,1.3);hop3.position.set(0,0.12,-0.42);g.add(hop3);
   scope.rotation.x=Math.PI/2;scope.position.set(0,0.1,-0.22);g.add(scope);
   const lens=new THREE.Mesh(new THREE.CircleGeometry(0.026,12),
     new THREE.MeshBasicMaterial({color:0x38bdf8}));
@@ -538,7 +604,7 @@ function buildViewGuns(){
   gunGroup.add(g);viewGuns.sniper=g;
   muzzleTip=new THREE.Object3D();gunGroup.add(muzzleTip);
   muzzleFlash=new THREE.Mesh(new THREE.SphereGeometry(0.07,8,6),
-    new THREE.MeshBasicMaterial({color:0xffd27a,transparent:true,opacity:0.95,
+    new THREE.MeshBasicMaterial({color:0x22d3ee,transparent:true,opacity:0.75,
       blending:THREE.AdditiveBlending,depthWrite:false}));
   muzzleFlash.visible=false;gunGroup.add(muzzleFlash);
   syncViewGun();
@@ -591,12 +657,12 @@ function injectStyle(){
     'box-shadow:0 0 5px #000}'+
   '.cs-hitmark:before{left:50%;top:0;width:3px;height:100%;transform:translateX(-50%)}'+
   '.cs-hitmark:after{top:50%;left:0;height:3px;width:100%;transform:translateY(-50%)}'+
-  '.cs-hitmark.cs-kill:before,.cs-hitmark.cs-kill:after{background:#ef4444}'+
+  '.cs-hitmark.cs-kill:before,.cs-hitmark.cs-kill:after{background:#facc15}'+
   '.cs-banner{position:absolute;left:50%;top:27%;transform:translateX(-50%);text-align:center;'+
     'font-size:30px;font-weight:900;color:#fff;white-space:pre-line;display:none;'+
     'text-shadow:0 2px 10px rgba(0,0,0,.9)}'+
   '.cs-dmg{position:absolute;inset:0;background:radial-gradient(ellipse at center,'+
-    'transparent 42%,rgba(220,38,38,.55) 100%);opacity:0}'+
+    'transparent 42%,rgba(236,72,153,.45) 78%,rgba(6,182,212,.5) 100%);opacity:0}'+
   '.cs-scope{position:absolute;inset:0;display:none;background:radial-gradient(circle at center,'+
     'transparent 31vmin,rgba(0,0,0,.96) 32vmin)}'+
   '.cs-scope:before,.cs-scope:after{content:"";position:absolute;background:rgba(0,0,0,.85)}'+
@@ -639,7 +705,7 @@ function injectStyle(){
   '.cs-tbtn{pointer-events:auto;touch-action:none;width:58px;height:58px;border-radius:50%;'+
     'border:1.5px solid rgba(186,230,253,.75);background:rgba(8,22,38,.66);color:#e0f2fe;'+
     'font-size:14px;font-family:inherit;font-weight:700}'+
-  '.cs-tbtn.cs-fire{width:74px;height:74px;background:rgba(153,27,27,.72);font-size:16px}'+
+  '.cs-tbtn.cs-fire{width:74px;height:74px;background:rgba(2,132,199,.78);font-size:16px}'+
   '.cs-tbtn.cs-on{background:rgba(14,116,144,.9)}'+
   '@media (max-width:820px){.cs-score{top:118px;min-width:0;width:62vw;padding:6px 8px}'+
     '.cs-score .cs-big{font-size:20px}.cs-mapwrap{top:118px}.cs-map{width:104px;height:88px}'+
@@ -660,30 +726,30 @@ function buildUI(){
     '<div class="cs-capwrap" style="display:none">守點讀條<div class="cs-barbg">'+
     '<div class="cs-bar cs-capbar cs-cap" style="width:0%"></div></div></div></div>'+
   '<div class="cs-panel cs-mapwrap"><canvas class="cs-map" width="304" height="256"></canvas>'+
-    '<div style="font-size:12px;text-align:center">小地圖（敵人開槍才短暫顯示）</div></div>'+
+    '<div style="font-size:12px;text-align:center">小地圖（對手發射漆彈才短暫顯示）</div></div>'+
   '<div class="cs-feed"></div>'+
-  '<div class="cs-panel cs-status"><div>體力 <span class="cs-hpnum">100</span></div>'+
+  '<div class="cs-panel cs-status"><div>防護點 <span class="cs-hpnum">100</span></div>'+
     '<div class="cs-barbg"><div class="cs-bar cs-hpbar" style="width:100%"></div></div>'+
-    '<div>護甲 <b class="cs-armor">0</b>　金錢 <b class="cs-gold">$<span class="cs-money">3000</span></b></div>'+
+    '<div>護具 <b class="cs-armor">0</b>　金錢 <b class="cs-gold">$<span class="cs-money">3000</span></b></div>'+
     '<div class="cs-barbg"><div class="cs-bar cs-armorbar" style="width:0%"></div></div>'+
     '<div class="cs-team" style="font-size:13px"></div></div>'+
-  '<div class="cs-panel cs-weapon"><div class="cs-wname" style="font-weight:800">手槍</div>'+
+  '<div class="cs-panel cs-weapon"><div class="cs-wname" style="font-weight:800">輕型漆彈槍</div>'+
     '<div class="cs-ammo"><span class="cs-mag">12</span><small style="font-size:16px;color:#bae6fd"> / <span class="cs-res">48</span></small></div>'+
-    '<div>手榴彈 <b class="cs-nades">1</b>（G）　<span class="cs-reload" style="color:#facc15"></span></div></div>'+
+    '<div>彩色水球 <b class="cs-nades">1</b>（G）　<span class="cs-reload" style="color:#facc15"></span></div></div>'+
   '<div class="cs-cross"><i class="cs-t"></i><i class="cs-b"></i><i class="cs-l"></i><i class="cs-r"></i></div>'+
   '<div class="cs-hitmark"></div><div class="cs-banner"></div>'+
-  '<div class="cs-panel cs-help">WASD 移動　滑鼠瞄準　左鍵射擊　右鍵瞄準/開鏡　1 步槍 2 手槍 3 狙擊　'+
-    'R 換彈　G 手榴彈　Shift 衝刺　Ctrl/C 蹲下　空白跳　Esc 暫停</div>'+
+  '<div class="cs-panel cs-help">WASD 移動　滑鼠瞄準　左鍵發射漆彈　右鍵瞄準/開鏡　1 連發 2 輕型 3 長距離漆彈槍　'+
+    'R 補漆彈　G 彩色水球　Shift 衝刺　Ctrl/C 蹲下　空白跳　Esc 暫停</div>'+
   '<div class="cs-look"></div>'+
   '<div class="cs-joy"><div class="cs-knob"></div></div>'+
   '<div class="cs-touchbtns">'+
-    '<button class="cs-tbtn cs-btn-switch">切槍</button>'+
+    '<button class="cs-tbtn cs-btn-switch">換裝備</button>'+
     '<button class="cs-tbtn cs-btn-scope">開鏡</button>'+
     '<button class="cs-tbtn cs-btn-jump">跳</button>'+
-    '<button class="cs-tbtn cs-btn-reload">換彈</button>'+
+    '<button class="cs-tbtn cs-btn-reload">補彈</button>'+
     '<button class="cs-tbtn cs-btn-crouch">蹲下</button>'+
-    '<button class="cs-tbtn cs-btn-nade">手榴彈</button>'+
-    '<span></span><button class="cs-tbtn cs-fire cs-btn-fire">射擊</button><span></span></div>';
+    '<button class="cs-tbtn cs-btn-nade">水球</button>'+
+    '<span></span><button class="cs-tbtn cs-fire cs-btn-fire">發射</button><span></span></div>';
   document.body.appendChild(rootEl);
   const q=s=>rootEl.querySelector(s);
   ui={root:rootEl,dmg:q('.cs-dmg'),scope:q('.cs-scope'),ps:q('.cs-ps'),es:q('.cs-es'),
@@ -704,31 +770,32 @@ function buildUI(){
     w.innerHTML='<div class="cs-card">'+html+'</div>';rootEl.appendChild(w);return w;
   };
   ui.startPanel=mkPanel('cs-start',
-    '<h2>校園特勤</h2>'+
-    '<p>你是藍隊特勤隊長，帶 2 名 AI 隊友對抗 5 名紅隊。先贏 <b>'+WIN_SCORE+' 回合</b>獲勝。'+
-    '回合交替兩種目標：<b>殲滅</b>（校門出發，敵方在光華園／和平樓一帶）與'+
-    '<b>守點</b>（藍隊守光華園，紅隊從校門進攻進點讀條）。掩體箱散布操場、風雨走廊、'+
-    '光華園與忠孝穿堂口，蹲在掩體後探頭射擊。</p>'+
-    '<p><b>桌面：</b>WASD 移動、滑鼠瞄準（點畫面鎖定）、左鍵射擊、右鍵瞄準（狙擊槍開鏡縮放）、'+
-    '1 步槍（全自動）／2 手槍／3 狙擊槍（高傷慢射）、R 換彈、G 投手榴彈、Shift 衝刺、'+
-    'Ctrl 或 C 蹲下、空白跳、滾輪切槍、Esc 暫停。</p>'+
-    '<p><b>手機/iPad：</b>左搖桿移動、右側拖曳看方向，射擊／換彈／切槍／蹲下／跳／開鏡／手榴彈鈕。</p>'+
-    '<p><b>經濟：</b>回合開始買槍；擊殺 +$300、勝回合 +$1800、敗回合 +$900。'+
-    '起始 $3000 與手槍、手榴彈 1 顆。爆頭傷害加倍；移動、衝刺、跳躍會降低敵人命中率，蹲下更難被打中。</p>'+
-    '<div class="cs-row"><button class="cs-btn cs-primary cs-go">開始作戰（先買槍）</button>'+
+    '<h2>校園漆彈</h2>'+
+    '<p>你是藍隊隊長，帶 2 名 AI 隊友和 5 名紅隊玩溫和漆彈對抗，人人戴護目鏡、穿彩色運動服。'+
+    '先贏 <b>'+WIN_SCORE+' 回合</b>獲勝。漆彈命中只會在身上留下彩色漆漬；防護點歸零就舉手出局、'+
+    '到休息區坐下看比賽，<b>沒有死亡、沒有倒地</b>。回合交替兩種目標：<b>團隊對抗</b>（校門出發，'+
+    '紅隊在光華園／和平樓一帶）與<b>守點</b>（藍隊守光華園，紅隊從校門進點讀條）。'+
+    '掩體箱散布操場、風雨走廊、光華園與忠孝穿堂口，蹲在掩體後探頭發射。</p>'+
+    '<p><b>桌面：</b>WASD 移動、滑鼠瞄準（點畫面鎖定）、左鍵發射漆彈、右鍵瞄準（長距離漆彈槍開鏡）、'+
+    '1 連發漆彈槍／2 輕型漆彈槍／3 長距離漆彈槍、R 補漆彈、G 丟彩色水球、Shift 衝刺、'+
+    'Ctrl 或 C 蹲下、空白跳、滾輪換裝備、Esc 暫停。</p>'+
+    '<p><b>手機/iPad：</b>左搖桿移動、右側拖曳看方向，發射／補彈／換裝備／蹲下／跳／開鏡／水球鈕。</p>'+
+    '<p><b>補給：</b>回合開始到補給站換裝備；命中讓對手出局 +$300、勝回合 +$1800、敗回合 +$900。'+
+    '起始 $3000、輕型漆彈槍與彩色水球 1 顆。移動、衝刺、跳躍會降低對手命中率，蹲下更難被漆彈打中。</p>'+
+    '<div class="cs-row"><button class="cs-btn cs-primary cs-go">開始比賽（先補給）</button>'+
     '<button class="cs-btn cs-leave">離開回走入校園</button></div>');
   ui.buyPanel=mkPanel('cs-buy',
-    '<h2 class="cs-buy-title">回合開始・買槍</h2><p class="cs-buy-info"></p>'+
+    '<h2 class="cs-buy-title">回合開始・補給站</h2><p class="cs-buy-info"></p>'+
     '<div class="cs-shop">'+
-    '<button class="cs-btn" data-buy="rifle"><b>步槍 $1800</b>全自動，30 發<br>已擁有時 $300 補彈</button>'+
-    '<button class="cs-btn" data-buy="sniper"><b>狙擊槍 $3200</b>高傷慢射，右鍵開鏡<br>已擁有時 $500 補彈</button>'+
-    '<button class="cs-btn" data-buy="armor"><b>護甲 $800</b>護甲補滿 100<br>吸收約半數傷害</button>'+
-    '<button class="cs-btn" data-buy="grenade"><b>手榴彈 $300</b>範圍傷害（G 投擲）<br>最多攜帶 3 顆</button>'+
+    '<button class="cs-btn" data-buy="rifle"><b>連發漆彈槍 $1800</b>連續發射，30 顆<br>已擁有時 $300 補漆彈</button>'+
+    '<button class="cs-btn" data-buy="sniper"><b>長距離漆彈槍 $3200</b>射程遠，右鍵開鏡<br>已擁有時 $500 補漆彈</button>'+
+    '<button class="cs-btn" data-buy="armor"><b>防護背心 $800</b>護具補滿 100<br>減少漆彈標記點</button>'+
+    '<button class="cs-btn" data-buy="grenade"><b>彩色水球 $300</b>潑灑一片彩色漆（G 投擲）<br>最多攜帶 3 顆</button>'+
     '</div><p class="cs-buy-money"></p>'+
     '<div class="cs-row"><button class="cs-btn cs-primary cs-deploy">出發</button></div>');
   ui.roundPanel=mkPanel('cs-round',
     '<h2 class="cs-round-title">回合結算</h2><p class="cs-round-info"></p>'+
-    '<div class="cs-row"><button class="cs-btn cs-primary cs-next">下一回合（買槍）</button></div>');
+    '<div class="cs-row"><button class="cs-btn cs-primary cs-next">下一回合（補給）</button></div>');
   ui.pausePanel=mkPanel('cs-pause',
     '<h2>暫停</h2><p class="cs-pause-info"></p>'+
     '<div class="cs-row"><button class="cs-btn cs-primary cs-resume">繼續</button>'+
@@ -828,7 +895,7 @@ function drawMap(){
     if(!a.alive)return;
     if(a.team==='ally'){
       c.fillStyle='#22d3ee';c.beginPath();c.arc(mx(a.x),my(a.y),5,0,Math.PI*2);c.fill();
-    }else if(a.shotAgo<2.5){ /* 敵人開槍才短暫顯示 */
+    }else if(a.shotAgo<2.5){ /* 對手發射漆彈才短暫顯示 */
       c.fillStyle='rgba(239,68,68,'+clamp(1-a.shotAgo/2.5,0.15,1)+')';
       c.beginPath();c.arc(mx(a.x),my(a.y),5.5,0,Math.PI*2);c.fill();
     }
@@ -851,10 +918,10 @@ function updateHUD(){
   ui.ps.textContent=G.playerScore;ui.es.textContent=G.enemyScore;
   const allies=agents.filter(a=>a.team==='ally'&&a.alive).length+(P.dead?0:1);
   const enemies=agents.filter(a=>a.team==='enemy'&&a.alive).length;
-  const objName=G.objective==='defend'?'守點：守住光華園':'殲滅：清除紅隊';
+  const objName=G.objective==='defend'?'守點：守住光華園':'團隊對抗：讓紅隊出局休息';
   ui.obj.innerHTML='第 '+G.round+' 回合・'+objName+'・剩 '+fmtTime(G.timer)+
-    '　<span class="cs-blue">藍隊存活 '+allies+'</span>／<span class="cs-red">紅隊存活 '+enemies+'</span>'+
-    (P.dead?'　<span class="cs-gold">你已倒下，觀戰隊友</span>':'');
+    '　<span class="cs-blue">藍隊場上 '+allies+'</span>／<span class="cs-red">紅隊場上 '+enemies+'</span>'+
+    (P.dead?'　<span class="cs-gold">你出局休息中，觀看隊友比賽</span>':'');
   ui.capwrap.style.display=G.objective==='defend'?'block':'none';
   ui.cap.style.width=clamp(G.capture*100,0,100)+'%';
   ui.hpnum.textContent=Math.max(0,Math.ceil(P.hp));
@@ -864,12 +931,12 @@ function updateHUD(){
   ui.armorbar.style.width=clamp(P.armor,0,100)+'%';
   ui.money.textContent=G.money;
   ui.team.textContent=agents.filter(a=>a.team==='ally')
-    .map(a=>a.name.split('・')[1]+' '+(a.alive?Math.ceil(a.hp):'倒下')).join('　');
+    .map(a=>a.name.split('・')[1]+' '+(a.alive?Math.ceil(a.hp):'休息中')).join('　');
   const w=WEAPONS[P.weapon],am=P.ammo[P.weapon];
   ui.wname.textContent=w.name+(P.weapon==='sniper'?'（右鍵開鏡）':'');
   ui.mag.textContent=am.mag;ui.res.textContent=am.res;
   ui.nades.textContent=P.grenades;
-  ui.reload.textContent=P.reloadT>0?'換彈中…':(am.mag===0?'按 R 換彈':'');
+  ui.reload.textContent=P.reloadT>0?'補漆彈中…':(am.mag===0?'按 R 補漆彈':'');
   const spreadPx=5+P.bloom*900+(P.moving>0.5?5:0)+(scoping?-3:0);
   ui.cross.style.setProperty('--cs-spread',clamp(spreadPx,3,34)+'px');
   ui.cross.style.display=(phase==='playing'&&!P.dead&&!isScoped())?'block':'none';
@@ -879,16 +946,16 @@ function isScoped(){return scoping&&P.weapon==='sniper'&&phase==='playing'&&!P.d
 function refreshBuy(){
   if(!ui.buyPanel)return;
   ui.buyPanel.querySelector('.cs-buy-title').textContent=
-    '第 '+G.round+' 回合・買槍（藍隊 '+G.playerScore+'：'+G.enemyScore+' 紅隊）';
+    '第 '+G.round+' 回合・補給站（藍隊 '+G.playerScore+'：'+G.enemyScore+' 紅隊）';
   ui.buyPanel.querySelector('.cs-buy-info').innerHTML=G.objective==='defend'
-    ?'本回合目標：<b>守點</b>。藍隊在光華園布防，紅隊從校門進攻；'+
-     '紅隊在守點內無人干擾時讀條，讀滿紅隊勝；守滿時間或殲滅紅隊，藍隊勝。'
-    :'本回合目標：<b>殲滅</b>。藍隊從正校門出發，紅隊在光華園／和平樓一帶巡邏；'+
-     '殲滅紅隊獲勝，時間到未殲滅則紅隊勝。';
+    ?'本回合目標：<b>守點</b>。藍隊在光華園布防，紅隊從校門進場；'+
+     '紅隊在守點內無人干擾時讀條，讀滿紅隊勝；守滿時間或紅隊全員出局休息，藍隊勝。'
+    :'本回合目標：<b>團隊對抗</b>。藍隊從正校門出發，紅隊在光華園／和平樓一帶活動；'+
+     '讓紅隊全員出局休息獲勝，時間到紅隊仍有人在場上則紅隊勝。';
   ui.buyPanel.querySelector('.cs-buy-money').innerHTML=
     '金錢 <b class="cs-gold">$'+G.money+'</b>　體力 '+Math.ceil(P.hp)+
-    '　護甲 '+Math.ceil(P.armor)+'　手榴彈 '+P.grenades+
-    '　擁有：手槍'+(P.owned.rifle?'、步槍':'')+(P.owned.sniper?'、狙擊槍':'');
+    '　護具 '+Math.ceil(P.armor)+'　彩色水球 '+P.grenades+
+    '　擁有：輕型漆彈槍'+(P.owned.rifle?'、連發漆彈槍':'')+(P.owned.sniper?'、長距離漆彈槍':'');
   ui.buyPanel.querySelectorAll('[data-buy]').forEach(btn=>{
     const k=btn.getAttribute('data-buy');
     let cost=0,dis=false;
@@ -930,7 +997,7 @@ function placeRound(){
   P.hp=100;P.dead=false;P.z=0;P.vz=0;P.vx=0;P.vy=0;P.reloadT=0;P.bloom=0;
   P.crouch=false;P.crouchToggle=false;P.spectate=-1;
   if(!P.owned[P.weapon])P.weapon='pistol';
-  /* 每回合補滿手槍彈、已購武器至少半個彈匣 */
+  /* 每回合補滿輕型漆彈、已購裝備至少半個料斗 */
   P.ammo.pistol.mag=WEAPONS.pistol.mag;
   P.ammo.pistol.res=Math.max(P.ammo.pistol.res,24);
   ['rifle','sniper'].forEach(k=>{if(P.owned[k])
@@ -947,7 +1014,7 @@ function placeRound(){
   P.pitch=0;
   let ai=0,ei=0;
   agents.forEach(a=>{
-    a.hp=100;a.alive=true;a.deathT=0;a.target=null;a.lastSeen=null;
+    a.hp=100;a.alive=true;a.deathT=0;a.outT=0;a.rested=false;a.target=null;a.lastSeen=null;
     a.state='patrol';a.path=[];a.crouchAmt=0;a.speedNow=0;a.shotAgo=99;
     a.cyclePhase='hide';a.cycleT=0;a.retreatT=0;a.advanceT=rand(16,28);
     a.model.tilt.rotation.x=0;a.model.tilt.position.y=0;
@@ -963,6 +1030,7 @@ function placeRound(){
     collideCircle(a,0.45);syncAgentModel(a,0);
   });
   collideCircle(P,0.45);
+  clearPaint();addDecorSplats();
   if(objectiveMesh)objectiveMesh.visible=(G.objective==='defend');
   if(spawnDiscs[0])spawnDiscs[0].position.set(P.x,0.05,-P.y);
   if(spawnDiscs[1]){
@@ -983,7 +1051,7 @@ function startMatch(){
 function beginPlay(lock){
   if(phase!=='buy'&&phase!=='menu')return;
   phase='playing';paused=false;showPanel(null);
-  banner('第 '+G.round+' 回合\n'+(G.objective==='defend'?'守住光華園守點':'殲滅紅隊'),2.4);
+  banner('第 '+G.round+' 回合\n'+(G.objective==='defend'?'守住光華園守點':'團隊漆彈對抗'),2.4);
   Sfx.horn();updateHUD();
   if(lock&&!IS_TOUCH)lockPointer();
 }
@@ -1005,11 +1073,11 @@ function endRound(playerWon,reason){
     phase='matchEnd';
     const won=G.playerScore>=WIN_SCORE;
     ui.endPanel.querySelector('.cs-end-title').textContent=
-      won?'藍隊獲勝，校園守住了':'紅隊獲勝，再接再厲';
+      won?'藍隊獲勝，玩得漂亮':'紅隊獲勝，再接再厲';
     ui.endPanel.querySelector('.cs-end-info').innerHTML=
       '最終比分 <b class="cs-blue">藍隊 '+G.playerScore+'</b>：'+
       '<b class="cs-red">'+G.enemyScore+' 紅隊</b>（先贏 '+WIN_SCORE+' 回合）<br>'+
-      '你的擊倒 '+G.kills+'　倒下 '+G.deaths+'　剩餘金錢 $'+G.money+'<br>'+
+      '你命中出局 '+G.kills+' 人　你出局 '+G.deaths+' 次　剩餘金錢 $'+G.money+'<br>'+
       '最後一回合：'+reason;
     showPanel('endPanel');
   }else{
@@ -1019,7 +1087,7 @@ function endRound(playerWon,reason){
       reason+'<br>比分 <b class="cs-blue">藍隊 '+G.playerScore+'</b>：'+
       '<b class="cs-red">'+G.enemyScore+' 紅隊</b>（先贏 '+WIN_SCORE+' 回合）<br>'+
       '回合獎金 +$'+G.roundEarned+'　目前金錢 $'+G.money+
-      '　你的擊倒 '+G.kills+'　倒下 '+G.deaths;
+      '　你命中出局 '+G.kills+' 人　你出局 '+G.deaths+' 次';
     showPanel('roundPanel');
     banner(playerWon?'藍隊贏得回合':'紅隊贏得回合',2.6);
   }
@@ -1029,8 +1097,8 @@ function checkRoundEnd(){
   if(phase!=='playing')return;
   const enemiesAlive=agents.some(a=>a.team==='enemy'&&a.alive);
   const blueAlive=!P.dead||agents.some(a=>a.team==='ally'&&a.alive);
-  if(!enemiesAlive)endRound(true,'紅隊全數倒下');
-  else if(!blueAlive)endRound(false,'藍隊全數倒下');
+  if(!enemiesAlive)endRound(true,'紅隊全員出局到休息區');
+  else if(!blueAlive)endRound(false,'藍隊全員出局到休息區');
 }
 function setPaused(v){
   if(phase!=='playing'&&v)return;
@@ -1038,8 +1106,8 @@ function setPaused(v){
   if(v){
     ui.pausePanel.querySelector('.cs-pause-info').innerHTML=
       '第 '+G.round+' 回合・比分 藍隊 '+G.playerScore+'：'+G.enemyScore+' 紅隊<br>'+
-      '體力 '+Math.ceil(P.hp)+'　護甲 '+Math.ceil(P.armor)+'　金錢 $'+G.money+
-      '　擊倒 '+G.kills;
+      '防護點 '+Math.ceil(P.hp)+'　護具 '+Math.ceil(P.armor)+'　金錢 $'+G.money+
+      '　命中出局 '+G.kills+' 人';
     showPanel('pausePanel');unlockPointer();
   }else showPanel(null);
 }
@@ -1061,7 +1129,7 @@ function unlockPointer(){
 
 /* ---------- 武器操作 ---------- */
 function switchWeapon(k){
-  if(!P.owned[k]){banner('尚未購買'+WEAPONS[k].name+'（回合開始買槍）',1.4);Sfx.denied();return;}
+  if(!P.owned[k]){banner('尚未領取'+WEAPONS[k].name+'（回合開始到補給站）',1.4);Sfx.denied();return;}
   if(P.weapon===k)return;
   P.prevWeapon=P.weapon;P.weapon=k;P.reloadT=0;P.fireCd=Math.max(P.fireCd,0.22);
   scoping=false;scopeToggle=false;syncViewGun();Sfx.scope();updateHUD();
@@ -1078,20 +1146,24 @@ function startReload(){
 }
 function throwGrenade(){
   if(phase!=='playing'||P.dead||paused)return;
-  if(P.grenades<=0){banner('沒有手榴彈了（回合開始可購買）',1.4);Sfx.denied();return;}
+  if(P.grenades<=0){banner('沒有彩色水球了（回合開始可補給）',1.4);Sfx.denied();return;}
   const g=grenades.find(x=>!x.active);if(!g)return;
   P.grenades--;
   const fx=-Math.sin(P.yaw)*Math.cos(P.pitch),fy=Math.cos(P.yaw)*Math.cos(P.pitch);
   g.active=true;g.fromPlayer=true;g.fuse=1.6;
   g.x=P.x+fx*0.6;g.y=P.y+fy*0.6;g.z=1.55+P.z;
   g.vx=fx*17;g.vy=fy*17;g.vz=Math.sin(P.pitch)*17+4.5;
-  g.mesh.visible=true;Sfx.throwG();updateHUD();
+  g.mesh.material.color.setHex([0x38bdf8,0xec4899,0xfacc15][P.grenades%3]);g.mesh.visible=true;Sfx.throwG();updateHUD();
 }
 function explodeGrenade(g){
   g.active=false;g.mesh.visible=false;
-  burst(g.x,g.y,Math.max(0.4,g.z),0xf97316,42,5.5);
-  burst(g.x,g.y,Math.max(0.4,g.z),0x78716c,26,3.2);
-  if(muzzleLight){muzzleLight.position.copy(B(g.x,g.y,1.2));muzzleLight.intensity=3.2;}
+  [0x06b6d4,0xec4899,0xfacc15,0x22c55e].forEach(col=>
+    burst(g.x,g.y,Math.max(0.4,g.z),col,20,4.6));
+  for(let i=0;i<7;i++){const aa=Math.random()*Math.PI*2,rr=Math.random()*2.6;
+    spawnPaintSplat(g.x+Math.cos(aa)*rr,g.y+Math.sin(aa)*rr,0.05,
+      [0x06b6d4,0xec4899,0xfacc15,0x22c55e][i%4],null,null,1.7);}
+  if(muzzleLight){muzzleLight.position.copy(B(g.x,g.y,1.2));
+    muzzleLight.color.setHex(0x7dd3fc);muzzleLight.intensity=1.4;}
   const pd=dist2(g.x,g.y,P.x,P.y);
   Sfx.boom(clamp(1.15-pd/55,0.12,1));
   const R=7.5;
@@ -1100,12 +1172,12 @@ function explodeGrenade(g){
     const d=dist2(g.x,g.y,a.x,a.y);if(d>R)return;
     let dmg=lerp(95,12,d/R);
     if(crateBlocks2D(g.x,g.y,a.x,a.y,false))dmg*=0.35;
-    damageAgent(a,dmg,'player','手榴彈',false);
+    damageAgent(a,dmg,'player','彩色水球',false);
   });
   if(!P.dead&&pd<R){
     let dmg=lerp(70,8,pd/R);
     if(crateBlocks2D(g.x,g.y,P.x,P.y,false))dmg*=0.35;
-    damagePlayer(dmg,g.x,g.y,'手榴彈爆炸');
+    damagePlayer(dmg,g.x,g.y,'彩色水球');
   }
   checkRoundEnd();
 }
@@ -1138,9 +1210,10 @@ function damagePlayer(dmg,fromX,fromY,srcName){
   if(ui.dmg)ui.dmg.style.opacity='1';
   if(P.hp<=0){
     P.hp=0;P.dead=true;G.deaths++;firing=false;scoping=false;
-    burst(P.x,P.y,1.2,0x38bdf8,30,3.4);
-    feed('<span class="cs-red">'+(srcName||'紅隊')+'</span> 擊倒了 <span class="cs-blue">你</span>');
-    banner('你倒下了\n觀戰隊友打完這一回合',2.6);
+    burst(P.x,P.y,1.2,0xec4899,34,3.4);burst(P.x,P.y,1.2,0xfacc15,20,2.6);
+    Sfx.splat(1);
+    feed('<span class="cs-red">'+(srcName||'紅隊')+'</span> 命中 <span class="cs-blue">你</span>，你出局休息');
+    banner('你被漆彈命中出局\n舉手到休息區，觀看隊友比賽',2.6);
     const idx=agents.findIndex(a=>a.team==='ally'&&a.alive);
     P.spectate=idx;
     checkRoundEnd();
@@ -1149,31 +1222,34 @@ function damagePlayer(dmg,fromX,fromY,srcName){
 }
 function damageAgent(a,dmg,source,weaponName,head){
   if(!a.alive||phase!=='playing')return;
+  const shownDmg=Math.min(dmg,Math.max(0,a.hp));
   a.hp-=dmg;a.flashT=0.14;
-  burst(a.x,a.y,head?1.75:1.15,a.team==='enemy'?0xfb923c:0x38bdf8,head?14:8,2.4);
+  const pcol=paintColor(a.team==='enemy'?'ally':'enemy');
+  burst(a.x,a.y,head?1.75:1.15,pcol,head?16:12,2.6);
+  addBodySplat(a,pcol);Sfx.splat(0.8);
   if(source==='player'){
-    popupNum(a.x,a.y,head?2.05:1.65,Math.round(dmg)+(head?' 爆頭':''),head);
+    popupNum(a.x,a.y,head?2.05:1.65,'命中 +'+Math.round(shownDmg),head);
     Sfx.hit(a.hp<=0);
     hitmarkT=0.16;
     if(ui.hitmark){ui.hitmark.style.display='block';
       ui.hitmark.className='cs-hitmark'+(a.hp<=0?' cs-kill':'');}
   }
   if(a.hp<=0){
-    a.hp=0;a.alive=false;a.deathT=0;a.speedNow=0;
-    burst(a.x,a.y,1,a.team==='enemy'?0xfb923c:0x38bdf8,34,3.8);
+    a.hp=0;a.alive=false;a.deathT=0;a.speedNow=0;a.outT=0;a.rested=false;
+    burst(a.x,a.y,1.2,pcol,36,3.8);addBodySplat(a,pcol);addBodySplat(a,paintColor(a.team==='enemy'?'ally':'enemy'));
     const killer=source==='player'?'你':source;
     feed('<span class="'+(a.team==='enemy'?'cs-blue':'cs-red')+'">'+killer+'</span> 以'+
-      weaponName+'擊倒 <span class="'+(a.team==='enemy'?'cs-red':'cs-blue')+'">'+a.name+'</span>');
+      weaponName+'命中 <span class="'+(a.team==='enemy'?'cs-red':'cs-blue')+'">'+a.name+'</span>，出局休息');
     if(source==='player'&&a.team==='enemy'){
       G.kills++;G.money+=300;
-      banner('擊倒 '+a.name+'　+$300',1.3);
+      banner('命中 '+a.name+' 出局　+$300',1.3);
     }
     if(a.team==='ally'&&P.dead){
       P.spectate=agents.findIndex(x=>x.team==='ally'&&x.alive);
     }
     checkRoundEnd();
   }else if(a.team==='enemy'&&source==='player'){
-    /* 受擊：記住玩家位置，血量低時退掩體 */
+    /* 被漆彈命中：記住玩家位置，防護點低時退掩體 */
     a.lastSeen={x:P.x,y:P.y,t:elapsed};
     if(a.hp<48&&a.state!=='retreat'){a.state='retreat';a.retreatT=2.6;a.cover=null;}
     else if(a.state==='patrol')a.state='engage';
@@ -1250,7 +1326,7 @@ function playerShoot(){
   const from=new THREE.Vector3();
   if(muzzleTip)muzzleTip.getWorldPosition(from);
   else from.copy(B(P.x,P.y,eyeH));
-  spawnTracer(from,B(endX,endY,endH),P.weapon==='sniper'?0xbae6fd:0xffd27a);
+  spawnTracer(from,B(endX,endY,endH),paintColor('ally'));
   if(muzzleFlash){muzzleFlash.visible=true;
     muzzleFlash.scale.setScalar(P.weapon==='sniper'?1.9:rand(0.8,1.3));}
   if(muzzleLight){muzzleLight.position.copy(from);muzzleLight.intensity=1.7;}
@@ -1265,7 +1341,10 @@ function playerShoot(){
     if(P.weapon==='pistol'&&d>28)dmg*=0.6;
     damageAgent(hitAgent,dmg,'player',w.name,hitHead);
   }else if(bestDist<169){
-    burst(endX,endY,endH,0xd6c9a8,5,1.5);
+    const pcol=paintColor('ally');
+    burst(endX,endY,endH,pcol,10,1.9);
+    spawnPaintSplat(endX,endY,endH,pcol,P.x,P.y,1);
+    Sfx.splat(0.55);
   }
   if(am.mag===0)later(()=>{if(active&&phase==='playing')startReload();},260);
   updateHUD();
@@ -1373,20 +1452,31 @@ function aiShoot(a,target){
   const th=target.crouch?1.0:1.3;
   let ex=target.x,ey=target.y;
   if(!hit){ex+=rand(-1.6,1.6);ey+=rand(-1.6,1.6);}
-  spawnTracer(from,B(ex,ey,th+rand(-0.25,0.25)),
-    a.team==='enemy'?0xfca5a5:0x7dd3fc);
+  spawnTracer(from,B(ex,ey,th+rand(-0.25,0.25)),paintColor(a.team));
   if(muzzleLight&&d<26){muzzleLight.position.copy(from);muzzleLight.intensity=1.1;}
   Sfx.shot('rifle',clamp(0.85-d/70,0.06,0.8));
   if(hit){
     const dmg=a.team==='ally'?rand(9,16):rand(6,11.5);
     if(target.kind==='player')damagePlayer(dmg,a.x,a.y,a.name);
-    else damageAgent(target.ref,dmg,a.name,'步槍',false);
-  }else if(target.kind==='player'&&d<30){
-    burst(ex,ey,0.7,0xd6c9a8,3,1.2); /* 彈著點 */
+    else damageAgent(target.ref,dmg,a.name,'漆彈槍',false);
+  }else{
+    const pcol=paintColor(a.team);
+    burst(ex,ey,0.7,pcol,7,1.6); /* 漆彈落點 */
+    spawnPaintSplat(ex,ey,0.05,pcol,null,null,0.9);
   }
 }
 function updateAgent(a,dt){
-  if(!a.alive){a.speedNow=0;syncAgentModel(a,dt);return;}
+  if(!a.alive){
+    a.speedNow=0;a.outT+=dt;
+    if(a.outT>1.5&&!a.rested){
+      /* 舉手示意後到休息區坐下 */
+      a.rested=true;
+      if(a.team==='ally'){a.x=50+agents.indexOf(a)*3;a.y=-88;}
+      else{a.x=-62+(agents.indexOf(a)-2)*3.2;a.y=50;}
+      a.heading=a.team==='ally'?Math.PI/2:-Math.PI/2;
+    }
+    syncAgentModel(a,dt);return;
+  }
   a.shotAgo+=dt;a.repathT-=dt;a.fireT-=dt;
   a.perceptT-=dt;
   if(a.perceptT<=0){
@@ -1486,7 +1576,7 @@ function updateAgent(a,dt){
       a.heading+=clamp(angleDiff(want,a.heading),-dt*3,dt*3);
     }
   }else{
-    /* 敵方：巡邏 / 推進 */
+    /* 紅隊：巡邏 / 推進 */
     if(G.objective==='defend'){
       a.state='advance';
       const dObj=dist2(a.x,a.y,OBJECTIVE.x,OBJECTIVE.y);
@@ -1600,7 +1690,7 @@ function updateCamera(dt){
     camera.fov=lerp(camera.fov,targetFov,Math.min(1,dt*11+0.001));
     camera.updateProjectionMatrix();
   }
-  /* 槍械模型跟隨相機 */
+  /* 漆彈槍模型跟隨相機 */
   if(gunGroup){
     gunGroup.visible=!P.dead&&phase!=='menu';
     const fx=-Math.sin(yaw)*Math.cos(pitch),fy=Math.cos(yaw)*Math.cos(pitch),
@@ -1790,7 +1880,7 @@ function update(rawDt){
     if(phase==='playing'&&G.timer<=0)
       endRound(true,'守滿時間，光華園守點未失守');
   }else if(phase==='playing'&&G.timer<=0){
-    endRound(false,'時間到，紅隊仍有存活者');
+    endRound(false,'時間到，紅隊仍有人在場上');
   }
   checkRoundEnd();
   updateCamera(dt);
@@ -1832,7 +1922,7 @@ function enter(ctx){
   placeRound();
   showPanel('startPanel');
   updateCamera(0);updateHUD();drawMap();
-  feed('<span class="cs-blue">藍隊</span> 進入校園，準備作戰');
+  feed('<span class="cs-blue">藍隊</span> 進入校園，準備漆彈比賽');
 }
 function exitMode(){
   if(!active&&!group&&!rootEl)return;
@@ -1845,7 +1935,7 @@ function exitMode(){
   if(rootEl&&rootEl.parentNode)rootEl.parentNode.removeChild(rootEl);
   rootEl=null;ui={};popups=[];
   disposeGroup(group);group=null;gunGroup=null;viewGuns={};
-  agents=[];tracers=[];grenades=[];objectiveMesh=null;spawnDiscs=[];
+  agents=[];tracers=[];grenades=[];paintSplats=[];objectiveMesh=null;spawnDiscs=[];
   pGeo=null;muzzleTip=null;muzzleFlash=null;muzzleLight=null;
   if(camera){camera.fov=58;camera.updateProjectionMatrix();}
   if(scene&&savedBg!==undefined)scene.background=savedBg;
@@ -1867,7 +1957,7 @@ window.CsMode={
         money:G.money,hp:Math.ceil(P.hp),armor:Math.ceil(P.armor),
         weapon:P.weapon,owned:Object.assign({},P.owned),
         ammo:{mag:P.ammo[P.weapon].mag,res:P.ammo[P.weapon].res},
-        grenades:P.grenades,kills:G.kills,deaths:G.deaths,
+        grenades:P.grenades,kills:G.kills,deaths:G.deaths,mode:'paintball',outs:G.kills,paintSplats:paintSplats.filter(m=>m.visible).length,
         player:{x:Math.round(P.x*10)/10,y:Math.round(P.y*10)/10,dead:P.dead},
         alliesAlive:agents.filter(a=>a.team==='ally'&&a.alive).length,
         enemiesAlive:agents.filter(a=>a.team==='enemy'&&a.alive).length,
@@ -1889,6 +1979,21 @@ window.CsMode={
       if(phase!=='playing'){startMatch();beginPlay(false);}
       G.playerScore=WIN_SCORE-1;
       endRound(true,'（測試）強制獲勝');
+      return this.state();
+    },
+    paintDemo:function(){
+      if(!active)return null;
+      if(phase!=='playing'){startMatch();beginPlay(false);}
+      const e=agents.find(a=>a.team==='enemy'&&a.alive);
+      if(e){
+        const fx=-Math.sin(P.yaw),fy=Math.cos(P.yaw);
+        e.x=P.x+fx*6;e.y=P.y+fy*6;e.heading=Math.atan2(-fy,-fx);
+        for(let i=0;i<5;i++)addBodySplat(e,paintColor('ally'));
+        for(let i=0;i<8;i++)spawnPaintSplat(e.x+rand(-2.4,2.4),e.y+rand(-1,1),
+          i<4?0.05:rand(0.5,1.6),paintColor('ally'),P.x,P.y,1.5);
+        damageAgent(e,999,'player','輕型漆彈槍',false);
+        syncAgentModel(e,0.1);
+      }
       return this.state();
     },
     forceLose:function(){
