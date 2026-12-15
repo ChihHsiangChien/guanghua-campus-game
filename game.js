@@ -345,7 +345,8 @@ function updateTracers(dt){
 }
 
 /* ---------- 遊戲狀態 ---------- */
-let mode='menu';           // menu | orbit | walk | game | paused | over
+let mode='menu';           // menu | orbit | walk | game | paused | over | musou | fpv
+let campusGroup=null;      // 校園 GLB（赤霞關模式時隱藏）
 let yaw=0,pitch=0;         // 視角（walk/game 共用）
 const player={x:spawnPoint[0],y:spawnPoint[1],hp:100,maxHp:100,invuln:0,bob:0};
 let score=0,kills=0,wave=0,spawnQueue=[],spawnTimer=0,waveRest=0,runActive=false;
@@ -628,6 +629,13 @@ function pick(e){
 /* ---------- 模式切換 ---------- */
 function setMode(m){
   const prev=mode;mode=m;resetInput();
+  if(prev==='musou'&&m!=='musou'&&window.MusouMode)MusouMode.exit();
+  if(prev==='fpv'&&m!=='fpv'&&window.FpvMode)FpvMode.exit();
+  if(m!=='musou'&&!campusGroup&&typeof loadAll==='function')loadAll(); // fpv 需要校園 GLB，未載入先觸發載入
+  if(m==='musou'&&window.MusouMode){$('loading').style.display='none';MusouMode.enter({scene:scene,camera:camera,renderer:renderer});}
+  if(m==='fpv'&&window.FpvMode)FpvMode.enter({scene:scene,camera:camera,renderer:renderer,
+    getSegments:()=>collSegments,setMode:setMode}); // 碰撞線段即時傳入，不複製一份過期資料
+  if(campusGroup)campusGroup.visible=(m!=='musou');
   controls.enabled=false;
   gun.visible=(m==='game'||m==='paused'||m==='upgrade');
   slimeGroup.visible=(m==='game'||m==='paused'||m==='over'||m==='upgrade'||m==='win');
@@ -653,6 +661,8 @@ function setMode(m){
   $('mGame').classList.toggle('on',m==='game'||m==='menu'||m==='paused'||m==='over'||m==='upgrade'||m==='win');
   $('mOrbit').classList.toggle('on',m==='orbit');
   $('mWalk').classList.toggle('on',m==='walk');
+  $('mMusou').classList.toggle('on',m==='musou');
+  $('mFpv').classList.toggle('on',m==='fpv');
   $('btnStart').textContent=runActive?'繼續遊戲':'開始遊戲';
   if(m==='walk'&&prev!=='walk'){
     const d=controls.target.clone().sub(camera.position);
@@ -841,6 +851,8 @@ $('mGame').onclick=()=>{clickSfx();if(mode==='game')return;
   if(runActive)setMode('paused');else{setView(VIEWS[2]);setMode('menu');}};
 $('mOrbit').onclick=()=>{clickSfx();if(mode==='game')pauseGame();setMode('orbit');};
 $('mWalk').onclick=()=>{clickSfx();if(mode==='game')pauseGame();setMode('walk');};
+$('mMusou').onclick=()=>{clickSfx();if(document.pointerLockElement)document.exitPointerLock();setMode('musou');};
+$('mFpv').onclick=()=>{clickSfx();if(document.pointerLockElement)document.exitPointerLock();setMode('fpv');};
 $('btnPause').onclick=()=>{clickSfx();pauseGame();};
 $('btnResume').onclick=()=>{clickSfx();resumeGame();};
 $('btnPauseOrbit').onclick=()=>{clickSfx();setMode('orbit');};
@@ -876,18 +888,24 @@ function placeWalkAtGate(){
   $('info').textContent='校門外：往前走進校園';
 }
 function onModelLoaded(gltf){
-  scene.add(gltf.scene);
+  campusGroup=gltf.scene;scene.add(gltf.scene);
+  if(mode==='musou'){campusGroup.visible=false;$('loading').style.display='none';collectLabelOccluders(gltf.scene);return;}
   collectLabelOccluders(gltf.scene);
   $('loading').style.display='none';
+  if(mode==='fpv')return; // 已先進穿越機模式：GLB 載入後自動顯示，不覆蓋 fpv
   const hv=parseInt((location.hash.match(/view=(\d+)/)||[])[1]);
-  if(location.hash.includes('game')){startGame();}
+  if(location.hash.includes('musou')){setMode('musou');}
+  else if(location.hash.includes('fpv')||new URLSearchParams(location.search).get('fpv-auto')==='1'){setMode('fpv');}
+  else if(location.hash.includes('game')){startGame();}
   else if(location.hash.includes('orbit')||!isNaN(hv)){
     setView(VIEWS[isNaN(hv)?VIEWS.length-1:Math.min(hv,VIEWS.length-1)]);
     setMode('orbit');
   }
   else placeWalkAtGate(); // 預設（含 #walk）：走路模式、校門外起點
 }
+let campusLoadStarted=false;
 function loadAll(){
+  if(campusLoadStarted)return;campusLoadStarted=true;
   applyCollisionData(window.__COLLISION__||null);
   if(window.__GLB_B64__){
     new THREE.GLTFLoader().parse(b64buf(window.__GLB_B64__),'',onModelLoaded,
@@ -902,7 +920,8 @@ function loadAll(){
       '載入校園模型中… '+Math.round(xhr.loaded/xhr.total*100)+'%';},
     err=>{$('loading').textContent='模型載入失敗，請確認 guanghua_campus.glb 與本頁同目錄。';});
 }
-loadAll();
+if(location.hash.includes('fpv')||new URLSearchParams(location.search).get('fpv-auto')==='1'
+   ||!(location.hash.includes('musou')||new URLSearchParams(location.search).get('auto')==='1'))loadAll(); // #fpv 需要校園 GLB，正常載入
 
 /* ---------- 主迴圈 ---------- */
 const clock=new THREE.Clock();
@@ -945,6 +964,8 @@ function animate(){
     $('hSlider').value=Math.min(300,camera.position.y);
   }
   else if(mode==='game')updateGame(dt);
+  else if(mode==='musou'&&window.MusouMode)MusouMode.update(dt);
+  else if(mode==='fpv'&&window.FpvMode)FpvMode.update(dt);
   updateParticles(dt);updateTracers(dt);
   $('hVal').textContent=camera.position.y.toFixed(1);
   const labelsOn=showLabels&&(mode==='orbit'||mode==='walk');
@@ -972,6 +993,8 @@ function animate(){
   renderer.render(scene,camera);
 }
 animate();
+if(location.hash.includes('fpv')||new URLSearchParams(location.search).get('fpv-auto')==='1')setMode('fpv'); // 先進 FPV，GLB 載入後自動顯示
+else if(location.hash.includes('musou')||new URLSearchParams(location.search).get('auto')==='1')setMode('musou');
 addEventListener('resize',()=>{
   camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();
   renderer.setSize(innerWidth,innerHeight);
