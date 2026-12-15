@@ -46,7 +46,8 @@ VIEWS.forEach(v=>{const b=document.createElement('button');b.textContent=v[0];
 /* ---------- 碰撞（collision.json：{"segments":[[x1,y1,x2,y2]...],"spawn":[x,y]}，Blender XY） ---------- */
 const FALLBACK_SEGMENTS=[[-125,-88,125,-88],[125,-88,125,88],[125,88,-125,88],[-125,88,-125,-88]]; // 校園邊界矩形
 let collSegments=FALLBACK_SEGMENTS.slice();
-let spawnPoint=[58,-70]; // 校門內
+const GATE_OUTSIDE=[58,-94]; // 校門外起點（Blender XY，校門在 [58,-82]）
+let spawnPoint=GATE_OUTSIDE.slice(); // 預設校門外，collision.json 可覆寫
 const collGrid=new Map();const CELL=8;
 function buildCollGrid(){
   collGrid.clear();
@@ -371,7 +372,7 @@ function startGame(){
   clearSlimes();
   player.x=spawnPoint[0];player.y=spawnPoint[1];
   player.hp=player.maxHp;player.invuln=0;
-  /* 出生校門內、面向校園（朝北，Blender +y 方向） */
+  /* 出生校門外、面向校門與校園（朝北，Blender +y 方向），由開啟的校門走入 */
   yaw=0;pitch=0; // yaw=0 時 three 前方 -z = Blender +y（朝北進校園）
   score=0;kills=0;wave=0;spawnQueue=[];waveRest=99999;runActive=true;
   playerDamage=1;fireRate=6;moveMul=1;shield=0;buffSpeedT=buffRapidT=buffShieldT=0;
@@ -738,15 +739,25 @@ $('hSlider').addEventListener('input',e=>{camera.position.y=parseFloat(e.target.
 /* ---------- 載入模型與碰撞 ---------- */
 function b64buf(b){const s=atob(b),u=new Uint8Array(s.length);
   for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return u.buffer;}
+/* 預設走路模式起點：校門外、眼高 1.7m、面向校門與校園（朝北） */
+function placeWalkAtGate(){
+  camera.position.copy(B(GATE_OUTSIDE[0],GATE_OUTSIDE[1],EYE));
+  controls.target.copy(B(58,-70,2));
+  setMode('walk');
+  yaw=0;pitch=-0.02; // yaw=0 朝北（Blender +y），正對開啟的校門
+  $('hSlider').value=EYE;
+  $('info').textContent='校門外：往前走進校園';
+}
 function onModelLoaded(gltf){
   scene.add(gltf.scene);
   $('loading').style.display='none';
   const hv=parseInt((location.hash.match(/view=(\d+)/)||[])[1]);
-  setView(VIEWS[isNaN(hv)?VIEWS.length-1:Math.min(hv,VIEWS.length-1)]);
-  if(location.hash.includes('walk'))setMode('walk');
-  else if(location.hash.includes('orbit'))setMode('orbit');
-  else if(location.hash.includes('game')){startGame();}
-  else{setView(VIEWS[2]);setMode('menu');}
+  if(location.hash.includes('game')){startGame();}
+  else if(location.hash.includes('orbit')||!isNaN(hv)){
+    setView(VIEWS[isNaN(hv)?VIEWS.length-1:Math.min(hv,VIEWS.length-1)]);
+    setMode('orbit');
+  }
+  else placeWalkAtGate(); // 預設（含 #walk）：走路模式、校門外起點
 }
 function loadAll(){
   applyCollisionData(window.__COLLISION__||null);
@@ -808,6 +819,7 @@ addEventListener('resize',()=>{
 });
 /* 除錯/自動化驗證用把手 */
 window.__game={get mode(){return mode;},startGame:startGame,setMode:setMode,
+  camera:camera,get spawnPoint(){return spawnPoint;},get yawPitch(){return[yaw,pitch];},
   get slimes(){return slimes;},get player(){return player;},
   get score(){return score;},get wave(){return wave;},
   makeSlime:makeSlime,shoot:shoot,collideCircle:collideCircle,

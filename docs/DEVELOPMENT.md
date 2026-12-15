@@ -13,6 +13,7 @@
 
 ```bash
 # 1. 建模（遊戲版，預設）：重建 .blend 並輸出 web_tour/collision.json
+#    校門伸縮門預設開啟（--gate open）；--gate closed 為關閉狀態，兩版一致
 blender --background --python build_guanghua.py -- --out guanghua_junior_high.blend
 
 # 1b. 建模（影片版）：實心外觀、無內部空間、不寫 collision.json
@@ -26,7 +27,7 @@ blender --background guanghua_junior_high.blend --python export_viewer.py -- \
 ```
 
 - 碰撞資料由建模腳本同步輸出：牆、圍牆、隔間的實心段轉成線段
-  （門洞除外），格式 `{"segments": [[x1,y1,x2,y2],...], "spawn": [58,-70]}`，
+  （門洞除外），格式 `{"segments": [[x1,y1,x2,y2],...], "spawn": [58,-94]}`（出生點在校門外），
   Blender XY 公尺座標。改模型幾何後必須重新匯出 GLB 與 collision 兩者。
 - GLB 匯出排除標籤、相機、燈光與樹木原型物件；貼圖 JPEG 品質 72。
 - 建模知識與各棟依據見 [MODELING_NOTES.md](MODELING_NOTES.md)。
@@ -49,7 +50,7 @@ blender --background guanghua_junior_high.blend --python export_viewer.py -- \
 
 ```bash
 cd game && python3 -m http.server 8000
-# 開 http://localhost:8000/（#game 直接開打、#orbit 環視、#walk 走入）
+# 開 http://localhost:8000/（預設走入校門外起點；#game 直接開打、#orbit 環視、#walk 走入）
 ```
 
 ## 打包單檔（離線／Drive 分享）
