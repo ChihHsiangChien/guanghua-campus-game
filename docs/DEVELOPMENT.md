@@ -12,8 +12,13 @@
 ## 建模與匯出（建模專案端）
 
 ```bash
-# 1. 建模：重建 .blend 並輸出 web_tour/collision.json
+# 1. 建模（遊戲版，預設）：重建 .blend 並輸出 web_tour/collision.json
 blender --background --python build_guanghua.py -- --out guanghua_junior_high.blend
+
+# 1b. 建模（影片版）：實心外觀、無內部空間、不寫 collision.json
+#     --frames 控制空拍鏡頭總格數（30fps，900=30秒）
+blender --background --python build_guanghua.py -- --variant video --frames 900 \
+  --out guanghua_video.blend
 
 # 2. 匯出 GLB + 驗證截圖（CPU 低取樣：俯視、操場、光華園、各棟局部）
 blender --background guanghua_junior_high.blend --python export_viewer.py -- \
@@ -25,6 +30,18 @@ blender --background guanghua_junior_high.blend --python export_viewer.py -- \
   Blender XY 公尺座標。改模型幾何後必須重新匯出 GLB 與 collision 兩者。
 - GLB 匯出排除標籤、相機、燈光與樹木原型物件；貼圖 JPEG 品質 72。
 - 建模知識與各棟依據見 [MODELING_NOTES.md](MODELING_NOTES.md)。
+
+## 影片渲染（影片版模型）
+
+- 環境空拍：`guanghua_video.blend` 內建環繞鏡頭（四元數 keyframe，
+  勿用 rotation_euler 插值，跨 ±180° 會跳接），900 格／30 秒。
+- 穿越機：`fpv_route.py` 定義路徑航點與淨空驗證（建築 footprint＋樹木，
+  `python3 fpv_route.py` 須 CLEARANCE_BAD=0）；`fpv_camera.py` 沿樣條生成
+  banking 鏡頭（roll 上限 26°、四元數、結尾轉向校園中心），1800 格／60 秒，
+  `--preview` 先出關鍵幀截圖驗證再正式渲染。
+- GPU 渲染 `render_videos_gpu.sh`：4 張卡平行分格、Cycles 16 samples＋OIDN，
+  1920×1080／30fps；配樂 Lyria 生成後以 ffmpeg 裁切、淡入淡出、loudnorm
+  -14 LUFS 混入，靜音版與配樂版各一份。合成後逐格影像差驗證無跳接尖峰。
 
 ## 本機執行遊戲
 
